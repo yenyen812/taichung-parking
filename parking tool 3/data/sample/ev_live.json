@@ -1,0 +1,53 @@
+{
+ "UpdateTime": "2026-11-20T17:00:00+08:00",
+ "LiveStatuses": [
+  {
+   "StationID": "DEMO-S1",
+   "ChargingPointID": "DEMO-S1-P0",
+   "ConnectorID": "DEMO-S1-C0",
+   "ConnectorType": 1,
+   "ConnectorStatus": 1,
+   "LastUpdateTime": "2026-11-20T09:00:00+00:00"
+  },
+  {
+   "StationID": "DEMO-S1",
+   "ChargingPointID": "DEMO-S1-P1",
+   "ConnectorID": "DEMO-S1-C1",
+   "ConnectorType": 1,
+   "ConnectorStatus": 0,
+   "LastUpdateTime": "2026-11-20T09:00:00+00:00"
+  },
+  {
+   "StationID": "DEMO-S1",
+   "ChargingPointID": "DEMO-S1-P2",
+   "ConnectorID": "DEMO-S1-C2",
+   "ConnectorType": 1,
+   "ConnectorStatus": 1,
+   "LastUpdateTime": "2026-11-20T09:00:00+00:00"
+  },
+  {
+   "StationID": "DEMO-S1",
+   "ChargingPointID": "DEMO-S1-P3",
+   "ConnectorID": "DEMO-S1-C3",
+   "ConnectorType": 1,
+   "ConnectorStatus": 1,
+   "LastUpdateTime": "2026-11-20T09:00:00+00:00"
+  },
+  {
+   "StationID": "DEMO-S2",
+   "ChargingPointID": "DEMO-S2-P0",
+   "ConnectorID": "DEMO-S2-C0",
+   "ConnectorType": 1,
+   "ConnectorStatus": 0,
+   "LastUpdateTime": "2026-11-20T09:00:00+00:00"
+  },
+  {
+   "StationID": "DEMO-S2",
+   "ChargingPointID": "DEMO-S2-P1",
+   "ConnectorID": "DEMO-S2-C1",
+   "ConnectorType": 1,
+   "ConnectorStatus": 0,
+   "LastUpdateTime": "2026-11-20T09:00:00+00:00"
+  }
+ ]
+}

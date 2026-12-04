@@ -1,0 +1,74 @@
+[
+ {
+  "StationUID": "TXG001",
+  "ServiceStatus": 1,
+  "ServiceType": 2,
+  "AvailableRentBikes": 8,
+  "AvailableRentBikesDetail": {
+   "GeneralBikes": 6,
+   "ElectricBikes": 2
+  },
+  "AvailableReturnBikes": 12,
+  "SrcUpdateTime": "2026-11-20T16:00:00+08:00"
+ },
+ {
+  "StationUID": "TXG002",
+  "ServiceStatus": 1,
+  "ServiceType": 2,
+  "AvailableRentBikes": 0,
+  "AvailableRentBikesDetail": {
+   "GeneralBikes": 0,
+   "ElectricBikes": 0
+  },
+  "AvailableReturnBikes": 30,
+  "SrcUpdateTime": "2026-11-20T16:00:00+08:00"
+ },
+ {
+  "StationUID": "TXG003",
+  "ServiceStatus": 1,
+  "ServiceType": 2,
+  "AvailableRentBikes": 14,
+  "AvailableRentBikesDetail": {
+   "GeneralBikes": 10,
+   "ElectricBikes": 4
+  },
+  "AvailableReturnBikes": 0,
+  "SrcUpdateTime": "2026-11-20T16:00:00+08:00"
+ },
+ {
+  "StationUID": "TXG004",
+  "ServiceStatus": 1,
+  "ServiceType": 2,
+  "AvailableRentBikes": 2,
+  "AvailableRentBikesDetail": {
+   "GeneralBikes": 2,
+   "ElectricBikes": 0
+  },
+  "AvailableReturnBikes": 22,
+  "SrcUpdateTime": "2026-11-20T16:00:00+08:00"
+ },
+ {
+  "StationUID": "TXG005",
+  "ServiceStatus": 0,
+  "ServiceType": 2,
+  "AvailableRentBikes": 0,
+  "AvailableRentBikesDetail": {
+   "GeneralBikes": 0,
+   "ElectricBikes": 0
+  },
+  "AvailableReturnBikes": 0,
+  "SrcUpdateTime": "2026-11-20T16:00:00+08:00"
+ },
+ {
+  "StationUID": "TXG006",
+  "ServiceStatus": 1,
+  "ServiceType": 2,
+  "AvailableRentBikes": 10,
+  "AvailableRentBikesDetail": {
+   "GeneralBikes": 8,
+   "ElectricBikes": 2
+  },
+  "AvailableReturnBikes": 10,
+  "SrcUpdateTime": "2026-11-20T16:00:00+08:00"
+ }
+]

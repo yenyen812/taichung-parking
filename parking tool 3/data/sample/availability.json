@@ -1,0 +1,131 @@
+{
+ "UpdateTime": "2026-11-20T14:00:00+08:00",
+ "ParkingAvailabilities": [
+  {
+   "CarParkID": "DEMO001",
+   "CarParkName": {
+    "Zh_tw": "範例停車場A"
+   },
+   "TotalSpaces": 200,
+   "AvailableSpaces": 52,
+   "Availabilities": [
+    {
+     "SpaceType": 1,
+     "NumberOfSpaces": 150,
+     "AvailableSpaces": 42
+    },
+    {
+     "SpaceType": 2,
+     "NumberOfSpaces": 50,
+     "AvailableSpaces": 10
+    }
+   ],
+   "DataCollectTime": "2026-11-20T14:00:00+08:00"
+  },
+  {
+   "CarParkID": "DEMO002",
+   "CarParkName": {
+    "Zh_tw": "範例停車場B"
+   },
+   "TotalSpaces": 350,
+   "AvailableSpaces": 15,
+   "Availabilities": [
+    {
+     "SpaceType": 1,
+     "NumberOfSpaces": 300,
+     "AvailableSpaces": 5
+    },
+    {
+     "SpaceType": 2,
+     "NumberOfSpaces": 50,
+     "AvailableSpaces": 10
+    }
+   ],
+   "DataCollectTime": "2026-11-20T14:00:00+08:00"
+  },
+  {
+   "CarParkID": "DEMO003",
+   "CarParkName": {
+    "Zh_tw": "範例停車場C"
+   },
+   "TotalSpaces": 130,
+   "AvailableSpaces": 70,
+   "Availabilities": [
+    {
+     "SpaceType": 1,
+     "NumberOfSpaces": 80,
+     "AvailableSpaces": 60
+    },
+    {
+     "SpaceType": 2,
+     "NumberOfSpaces": 50,
+     "AvailableSpaces": 10
+    }
+   ],
+   "DataCollectTime": "2026-11-20T14:00:00+08:00"
+  },
+  {
+   "CarParkID": "DEMO004",
+   "CarParkName": {
+    "Zh_tw": "範例停車場D"
+   },
+   "TotalSpaces": 110,
+   "AvailableSpaces": 10,
+   "Availabilities": [
+    {
+     "SpaceType": 1,
+     "NumberOfSpaces": 60,
+     "AvailableSpaces": 0
+    },
+    {
+     "SpaceType": 2,
+     "NumberOfSpaces": 50,
+     "AvailableSpaces": 10
+    }
+   ],
+   "DataCollectTime": "2026-11-20T14:00:00+08:00"
+  },
+  {
+   "CarParkID": "DEMO005",
+   "CarParkName": {
+    "Zh_tw": "範例停車場E"
+   },
+   "TotalSpaces": 250,
+   "AvailableSpaces": 130,
+   "Availabilities": [
+    {
+     "SpaceType": 1,
+     "NumberOfSpaces": 200,
+     "AvailableSpaces": 120
+    },
+    {
+     "SpaceType": 2,
+     "NumberOfSpaces": 50,
+     "AvailableSpaces": 10
+    }
+   ],
+   "DataCollectTime": "2026-11-20T14:00:00+08:00"
+  },
+  {
+   "CarParkID": "DEMO007",
+   "CarParkName": {
+    "Zh_tw": "範例停車場G"
+   },
+   "TotalSpaces": 150,
+   "AvailableSpaces": 100,
+   "Availabilities": [
+    {
+     "SpaceType": 1,
+     "NumberOfSpaces": 100,
+     "AvailableSpaces": 90
+    },
+    {
+     "SpaceType": 2,
+     "NumberOfSpaces": 50,
+     "AvailableSpaces": 10
+    }
+   ],
+   "DataCollectTime": "2026-11-20T14:00:00+08:00"
+  }
+ ]
+}

@@ -1,0 +1,80 @@
+[
+ {
+  "StationUID": "TXG001",
+  "StationID": "001",
+  "StationName": {
+   "Zh_tw": "YouBike2.0_範例站一"
+  },
+  "StationPosition": {
+   "PositionLat": 24.151519,
+   "PositionLon": 120.663991
+  },
+  "BikesCapacity": 20,
+  "ServiceType": 2
+ },
+ {
+  "StationUID": "TXG002",
+  "StationID": "002",
+  "StationName": {
+   "Zh_tw": "YouBike2.0_範例站二"
+  },
+  "StationPosition": {
+   "PositionLat": 24.149453,
+   "PositionLon": 120.664384
+  },
+  "BikesCapacity": 30,
+  "ServiceType": 2
+ },
+ {
+  "StationUID": "TXG003",
+  "StationID": "003",
+  "StationName": {
+   "Zh_tw": "YouBike2.0_範例站三"
+  },
+  "StationPosition": {
+   "PositionLat": 24.151878,
+   "PositionLon": 120.661431
+  },
+  "BikesCapacity": 16,
+  "ServiceType": 2
+ },
+ {
+  "StationUID": "TXG004",
+  "StationID": "004",
+  "StationName": {
+   "Zh_tw": "YouBike2.0_範例站四"
+  },
+  "StationPosition": {
+   "PositionLat": 24.148554,
+   "PositionLon": 120.662219
+  },
+  "BikesCapacity": 24,
+  "ServiceType": 2
+ },
+ {
+  "StationUID": "TXG005",
+  "StationID": "005",
+  "StationName": {
+   "Zh_tw": "YouBike2.0_範例站五"
+  },
+  "StationPosition": {
+   "PositionLat": 24.151249,
+   "PositionLon": 120.666353
+  },
+  "BikesCapacity": 20,
+  "ServiceType": 2
+ },
+ {
+  "StationUID": "TXG006",
+  "StationID": "006",
+  "StationName": {
+   "Zh_tw": "YouBike2.0_範例站六"
+  },
+  "StationPosition": {
+   "PositionLat": 24.155292,
+   "PositionLon": 120.666353
+  },
+  "BikesCapacity": 20,
+  "ServiceType": 2
+ }
+]
