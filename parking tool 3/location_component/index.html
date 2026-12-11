@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head><meta charset="utf-8"><title>目前位置</title></head>
+<body style="margin:0;font:15px system-ui;color:#17453d">
+<button type="button" id="locate" style="font:inherit;padding:7px 12px;color:inherit;background:#fff;border:1px solid #19705b;border-radius:8px;cursor:pointer">使用我的位置</button>
+<span id="status" role="status"></span>
+<script>
+const button = document.getElementById("locate");
+const status = document.getElementById("status");
+const send = (type, data) => window.parent.postMessage({isStreamlitMessage:true, type, ...data}, window.location.origin);
+const value = (data) => send("streamlit:setComponentValue", {value:data, dataType:"json"});
+let attempted = false;
+
+function requestLocation() {
+  if (button.disabled) return;
+  if (!navigator.geolocation) {
+    status.textContent = "目前瀏覽器無法定位";
+    value({error:true});
+    return;
+  }
+  button.disabled = true;
+  status.textContent = " 正在定位…";
+  navigator.geolocation.getCurrentPosition(({coords}) => {
+    status.textContent = " 已取得位置";
+    button.disabled = false;
+    value({lat:coords.latitude, lon:coords.longitude});
+  }, (error) => {
+    const messages = {1: " 定位權限未開啟", 2: " 裝置無法取得位置", 3: " 定位逾時"};
+    status.textContent = messages[error.code] || " 未取得位置";
+    button.disabled = false;
+    value({error:true, code:error.code});
+  }, {timeout:10000,maximumAge:0});
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent || event.origin !== window.location.origin ||
+      event.data?.type !== "streamlit:render") return;
+  send("streamlit:setFrameHeight", {height:42});
+  if (!attempted) {
+    attempted = true;
+    requestLocation();
+  }
+});
+button.addEventListener("click", requestLocation);
+send("streamlit:componentReady", {apiVersion:1});
+send("streamlit:setFrameHeight", {height:42});
+</script>
+</body>
+</html>
