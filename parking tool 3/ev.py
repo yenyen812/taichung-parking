@@ -114,6 +114,13 @@ def build_table(stations, lives):
         live_total[sid] = live_total.get(sid, 0) + 1
         if s.get("ConnectorStatus") == AVAILABLE:
             live_ok[sid] = live_ok.get(sid, 0) + 1
+    # 以充電樁計：一個樁有幾支槍，同時通常只能充一台車，樁上有任一支槍可用就算一個可充電位
+    pile_all, pile_ok = {}, {}
+    for s in lives:
+        pid = s.get("ChargingPointID") or s.get("ConnectorID")
+        pile_all.setdefault(s.get("StationID"), set()).add(pid)
+        if s.get("ConnectorStatus") == AVAILABLE:
+            pile_ok.setdefault(s.get("StationID"), set()).add(pid)
 
     rows = []
     for st in stations:
@@ -140,6 +147,9 @@ def build_table(stations, lives):
             "有即時資料": has_live,
             "可用充電槍": live_ok.get(sid, 0) if has_live else None,
             "即時槍數": live_total.get(sid) if has_live else None,
+            "可用充電樁": len(pile_ok.get(sid, ())) if has_live else None,
+            # 總樁數：有即時資料就用即時資料的樁數，和「可充」用同一份資料才不會兜不起來
+            "總充電樁": len(pile_all[sid]) if has_live else _int(st.get("ChargingPoints")),
             "充電費": clean_rate(st.get("ChargingRate")),
             "停車費": clean_rate(st.get("ParkingRate")),
             "營業時間": st.get("ServiceTime") or "–",

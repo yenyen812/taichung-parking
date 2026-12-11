@@ -3,6 +3,8 @@
 執行：在 VS Code 打開 run.py 按 ▶，或 streamlit run app.py
 """
 import math
+import sqlite3
+from pathlib import Path
 from html import escape
 from urllib.parse import urlencode
 
@@ -10,11 +12,14 @@ import pandas as pd
 import pydeck as pdk
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 
 import bike
 import car
 import ev
 import places
+import parking_prediction
+import travel_time
 from common import origin_label
 
 st.set_page_config(page_title="臺中停車查詢", page_icon="🅿️", layout="wide",
@@ -49,6 +54,19 @@ st.markdown("""
     .parking-results td { max-width: 14rem; overflow-wrap: anywhere; }
     .parking-results td:first-of-type { min-width: 8rem; }
     .parking-results a { font-weight: 650; }
+    .st-key-best_card { border: 2px solid #19705B !important; background: #ffffff; border-radius: 1rem; }
+    .best-badge {
+        display: inline-block; background: #E1F2EA; color: #19705B;
+        font-size: .8rem; font-weight: 600; padding: .15rem .6rem; border-radius: .5rem;
+    }
+    .st-key-best_card p.best-name { font-size: 1.5rem; font-weight: 700; line-height: 1.3; margin: .4rem 0 .1rem; }
+    .st-key-best_card p.best-reason { color: #5b6f69; font-size: .9rem; margin: 0; }
+    .st-key-best_card [data-testid="stMetricValue"] .stMarkdownEllipsis,
+    .st-key-best_card [data-testid="stMetricValue"] p {
+        white-space: normal !important; overflow: visible !important; text-overflow: clip !important;
+        overflow-wrap: anywhere;
+    }
+    .st-key-best_card [class*="_long"] [data-testid="stMetricValue"] { font-size: 1.15rem; line-height: 1.4; }
 </style>
 <header class="parking-hero">
     <h1>臺中停車查詢</h1>
@@ -59,14 +77,62 @@ st.markdown("""
 with st.container(border=True, key="trip_query"):
     st.subheader("目的地與交通方式")
     mode = st.radio("交通方式", ["汽車", "電動車", "YouBike"], horizontal=True)
-    with st.form("destination_search"):
+    locate = components.declare_component(
+        "parking_location", path=str(Path(__file__).resolve().parent / "location_component")
+    )
+    st.caption("先取得出發位置。選定目的地後，系統會把這個位置和候選地點座標傳給 Google Routes 估時。")
+    location = locate(key="trip_geolocation", default=None)
+    if location and "lat" in location and "lon" in location:
+        start_coords = float(location["lat"]), float(location["lon"])
+        if not (-90 <= start_coords[0] <= 90 and -180 <= start_coords[1] <= 180):
+            start_coords = None
+        else:
+            st.caption("已取得出發位置。")
+    else:
+        start_coords = None
+        if location:
+            st.caption("無法取得目前位置。請允許定位後重試。")
+
+    if start_coords is None:
+        with st.expander("無法定位時，可輸入實際出發地"):
+            with st.form("origin_search"):
+                origin_query = st.text_input("出發地地址或景點", placeholder="例如：臺中車站")
+                origin_submit = st.form_submit_button("查詢出發地")
+            if origin_submit:
+                st.session_state["origin_candidates"] = []
+                st.session_state["origin_search_id"] = st.session_state.get("origin_search_id", 0) + 1
+                if origin_query.strip():
+                    try:
+                        st.session_state["origin_candidates"] = places.search_google(origin_query.strip())
+                    except (requests.RequestException, ValueError):
+                        st.error("出發地搜尋失敗，請確認連線或 Google Places 設定。")
+                else:
+                    st.warning("請輸入出發地。")
+            origin_candidates = st.session_state.get("origin_candidates", [])
+            if origin_candidates:
+                chosen_origin = st.selectbox(
+                    "確認出發地", range(len(origin_candidates)), index=None,
+                    format_func=lambda index: origin_candidates[index]["name"] + "｜" + origin_candidates[index]["address"],
+                    key=f"origin_choice_{st.session_state.get('origin_search_id', 0)}",
+                )
+                if chosen_origin is not None:
+                    candidate = origin_candidates[chosen_origin]
+                    start_coords = float(candidate["lat"]), float(candidate["lon"])
+                    st.caption("已使用所選出發地計算 Google 路程。")
+
+    # 不用 st.form：form 裡打字不會更新畫面，換地點時舊的搜尋結果會一直留著。
+    # 改成文字一改（按 Enter 或點到別處）就用新地點搜尋，按鈕則可以重新搜尋同一個地點。
+    with st.container(border=True):
         query = st.text_input("目的地", placeholder="例如：勤美誠品綠園道、臺中市西區公益路 68 號")
-        submitted = st.form_submit_button("搜尋目的地", type="primary")
-    if submitted:
+        submitted = st.button("搜尋目的地", type="primary")
+    if submitted or query.strip() != st.session_state.get("searched_query", ""):
+        st.session_state["searched_query"] = query.strip()
         st.session_state["destination_hits"] = []
-        st.session_state.pop("destination_result", None)
+        # 每次搜尋換一個新的選單 key：只清 session_state 的話，瀏覽器端的選單還會留著上一個地點
+        st.session_state["search_id"] = st.session_state.get("search_id", 0) + 1
         if not query.strip():
-            st.warning("請輸入地址或景點名稱。")
+            if submitted:
+                st.warning("請輸入地址或景點名稱。")
         else:
             try:
                 hits = places.search_google(query.strip())
@@ -91,7 +157,7 @@ with st.container(border=True, key="trip_query"):
 
     selected = st.selectbox("選擇搜尋結果", range(len(hits)), index=None,
                             placeholder="請確認名稱與地址", format_func=describe_hit,
-                            key="destination_result")
+                            key=f"destination_result_{st.session_state.get('search_id', 0)}")
     if selected is None:
         st.stop()
     hit = hits[selected]
@@ -134,7 +200,7 @@ def load_car_entrances():
     return car.fetch_entrances()
 
 
-@st.cache_data(ttl=LIVE_TTL)
+@st.cache_data(ttl=60)
 def load_car_live():
     avails, ut = car.fetch_live(demo=DEMO)
     return avails, ut, _now()
@@ -145,7 +211,7 @@ def load_ev_static():
     return ev.fetch_static(demo=DEMO)
 
 
-@st.cache_data(ttl=LIVE_TTL)
+@st.cache_data(ttl=300)
 def load_ev_live():
     lives, ut = ev.fetch_live(demo=DEMO)
     return lives, ut, _now()
@@ -156,7 +222,7 @@ def load_bike_static():
     return bike.fetch_static(demo=DEMO)
 
 
-@st.cache_data(ttl=LIVE_TTL)
+@st.cache_data(ttl=300)
 def load_bike_live():
     avails, ut = bike.fetch_live(demo=DEMO)
     return avails, ut, _now()
@@ -183,6 +249,28 @@ def navigation_urls(lat, lon, walking=False):
     })
     apple = urlencode({"daddr": destination, "dirflg": "w" if walking else "d"})
     return f"https://www.google.com/maps/dir/?{google}", f"https://maps.apple.com/?{apple}"
+
+
+def best_card(badge, name, reason, metrics, lat, lon, walking=False):
+    """
+    建議卡片：大標題 + 重點數字 + 導航按鈕。三種交通方式共用。
+    metrics：[(標題, 數值, 小字說明或 None), ...]
+    導航用的地圖跟著下方「導航地圖」的選擇（預設 Google Maps）。
+    """
+    google_url, apple_url = navigation_urls(lat, lon, walking)
+    url = apple_url if st.session_state.get("navigation_provider") == "Apple 地圖" else google_url
+    with st.container(border=True, key="best_card"):
+        left, right = st.columns([4, 1], vertical_alignment="center")
+        reason_html = f'<p class="best-reason">{escape(reason)}</p>' if reason and reason not in ("–", "—") else ""
+        left.markdown(f'<span class="best-badge">★ {escape(badge)}</span>'
+                      f'<p class="best-name">{escape(name)}</p>{reason_html}', unsafe_allow_html=True)
+        right.link_button("開始導航", url, type="primary", icon=":material/navigation:",
+                          use_container_width=True)
+        for i, (col, (label, value, note)) in enumerate(zip(st.columns(len(metrics)), metrics)):
+            # 太長的數值（例如分時段的充電費）字縮小、自動換行，不要被截掉
+            box = col.container(key=f"best_metric_{i}") if len(str(value)) <= 12 else \
+                col.container(key=f"best_metric_{i}_long")
+            box.metric(label, value, help=note)
 
 
 def dot_table(show, results, dots, legend, walking=False, entrances=None):
@@ -212,7 +300,7 @@ def dot_table(show, results, dots, legend, walking=False, entrances=None):
             f'<a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{name}</a>'
         )
 
-    html = table.to_html(escape=False, justify="left", border=0)
+    html = table.reset_index().to_html(escape=False, justify="left", border=0, index=False)
     st.markdown(f'<div class="parking-results">{html}</div>', unsafe_allow_html=True)
 
 
@@ -274,6 +362,69 @@ def parking_notes(results):
     })
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def route_minutes(start, destinations, walking):
+    return travel_time.travel_minutes(start, destinations, walking)
+
+
+def arrival_times(results, walking=False, entrances=None):
+    points = [
+        (entrances or {}).get(row.get("CarParkID"), (float(row["lat"]), float(row["lon"])))
+        for _, row in results.iterrows()
+    ]
+    if start_coords is None:
+        st.caption("允許瀏覽器定位後，就能計算從目前位置到各地點的時間。可在搜尋框上方重新定位。")
+        return dict.fromkeys(results.index)
+    try:
+        live = route_minutes(start_coords, tuple(dict.fromkeys(points)), walking)
+    except (requests.RequestException, ValueError):
+        st.caption("目前無法取得 Google Maps 路程時間。請確認 Routes API 已啟用且金鑰可用。")
+        return dict.fromkeys(results.index)
+    if any(point not in live for point in points):
+        st.caption("部分地點沒有可用的 Google Maps 路線，時間與預估顯示「—」。")
+    return dict(zip(results.index, (live.get(point) for point in points)))
+
+
+def arrival_display(minutes):
+    return f"{minutes} 分鐘" if minutes is not None else "—"
+
+
+def forecast_display(db, park_id, now, eta, interval=1):
+    if eta is None:
+        return "未取得車程"
+    value = parking_prediction.historical_at_arrival(
+        db, park_id, now, eta, interval=interval
+    )
+    return str(value) if value is not None else "無對應時間紀錄"
+
+
+def add_station_forecast(table, results, columns, walking=False):
+    now = pd.Timestamp.now(tz="Asia/Taipei")
+    etas = arrival_times(results, walking=walking)
+    table["現在出發預計多久"] = [arrival_display(etas[index]) for index in results.index]
+    for name, *_ in columns:
+        table[name] = ["未取得車程" if etas[index] is None else "缺少歷史資料"
+                       for index in results.index]
+    if not any(value is not None for value in etas.values()):
+        return
+    if not parking_prediction.DATABASE.is_file():
+        st.caption("缺少歷史資料庫，暫無預估。")
+        return
+    try:
+        with sqlite3.connect(parking_prediction.DATABASE.as_uri() + "?mode=ro", uri=True) as db:
+            for index, row in results.iterrows():
+                for name, prefix, id_column in columns:
+                    if walking and not row["營運中"]:
+                        table.at[index, name] = "暫停營運"
+                        continue
+                    table.at[index, name] = forecast_display(
+                        db, f"{prefix}:{row[id_column]}", now, etas[index], interval=5,
+                    )
+    except sqlite3.Error:
+        st.caption("目前無法讀取本機歷史資料庫。")
+    st.caption("Demo：以同站歷史資料中最接近抵達時刻的數量作為參考；同樣接近時取日期較新的紀錄。")
+
+
 def render_parking():
     try:
         parks = load_car_static()
@@ -283,35 +434,59 @@ def render_parking():
     df = car.build_table(parks, avails)
     res = car.nearby(df, origin=origin_coords, radius_m=radius, hours=hours, include_no_live=False)
 
-    st.caption(f"即時資料：{ut}（本工具 {fetched_at} 抓取，每 15 分鐘更新一次）　｜　原點：{origin}")
+    st.caption(f"即時資料：{ut}（本工具 {fetched_at} 抓取，查詢快取 1 分鐘）　｜　原點：{origin}")
     if res.empty:
         st.warning("範圍內沒有有即時資料的停車場，請加大步行距離上限。")
         return
 
+    try:
+        entrances = load_car_entrances() if not DEMO else {}
+    except (requests.RequestException, RuntimeError, ValueError):
+        entrances = {}
+        st.caption("目前無法載入 TDX 出入口，導航暫用停車場定位。")
+
     best = res[res["建議"] != ""]
     if not best.empty:
         b = best.iloc[0]
-        cost_txt = f"停 {hours} 小時約 {int(b['預估費用'])} 元" if pd.notna(b["預估費用"]) else "費用請看收費說明"
-        st.success(f"**建議前往：{b['名稱']}**　剩餘 {int(b['剩餘車位'])} 位｜距離 {int(b['距離_m'])} 公尺｜"
-                   f"步行約 {b['步行_分']} 分鐘｜{cost_txt}")
+        lat, lon = entrances.get(b["CarParkID"], (float(b["lat"]), float(b["lon"])))
+        cost = f"約 {int(b['預估費用'])} 元" if pd.notna(b["預估費用"]) else "看收費說明"
+        best_card("建議前往", b["名稱"], "離目的地最近、而且目前有空位", [
+            ("剩餘車位", f"{int(b['剩餘車位'])} 位", None),
+            ("步行", f"{b['步行_分']} 分鐘", f"距離 {int(b['距離_m'])} 公尺"),
+            (f"停 {hours:g} 小時", cost, "依停留時間估算，實際以現場收費為準"),
+        ], lat, lon)
     else:
         st.error("範圍內目前沒有確定有空位的停車場。")
+
+    now = pd.Timestamp.now(tz="Asia/Taipei").floor("s")
+    etas = arrival_times(res, entrances=entrances)
+    predictions = {index: ("未取得車程" if eta is None else "缺少歷史資料")
+                   for index, eta in etas.items()}
+    if any(value is not None for value in etas.values()) and parking_prediction.DATABASE.is_file():
+        try:
+            with sqlite3.connect(parking_prediction.DATABASE.as_uri() + "?mode=ro", uri=True) as db:
+                for index, row in res.iterrows():
+                    if etas[index] is None:
+                        continue
+                    predictions[index] = forecast_display(
+                        db, row["CarParkID"], now, etas[index]
+                    )
+        except sqlite3.Error:
+            st.caption("無法讀取本機歷史資料庫。")
+    st.caption("Demo：以 Google 預計抵達時刻查找同一停車場的最接近歷史空位（最多相差 5 分鐘）；同樣接近時取日期較新的紀錄。")
 
     show = pd.DataFrame({
         "名稱": res["名稱"],
         "標記": parking_notes(res),
         "狀態": res["狀態"],
         "剩餘車位": res["剩餘車位"].apply(int_or_dash),
+        "現在出發預計多久": [arrival_display(etas[index]) for index in res.index],
+        "抵達預估空位": [predictions[index] for index in res.index],
         DIST_COL: res["距離_m"].round().astype(int),
         "步行(分鐘)": res["步行_分"].astype(int),
         "預估費用(元)": res["預估費用"].apply(int_or_dash),
         "收費說明": res["收費說明"],
     }, index=res.index)
-    try:
-        entrances = load_car_entrances() if not DEMO else {}
-    except (requests.RequestException, RuntimeError, ValueError):
-        entrances = {}
-        st.caption("目前無法載入 TDX 出入口，導航暫用停車場定位。")
     dot_table(show, res, CAR_DOTS, "🟢 有空位（10 位以上）　🟠 車位少（1–9 位）　🔴 已滿",
               entrances=entrances)
 
@@ -336,48 +511,51 @@ def render_ev():
         show_error(e)
     res = ev.nearby(ev.build_table(stations, lives), origin=origin_coords, radius_m=radius)
 
-    st.caption(f"充電槍即時狀態：{ut}（本工具 {fetched_at} 抓取，每 15 分鐘更新一次）　｜　原點：{origin}")
+    st.caption(f"充電槍即時狀態：{ut}（本工具 {fetched_at} 抓取，查詢快取 5 分鐘）　｜　原點：{origin}")
     if res.empty:
         st.warning("範圍內沒有充電站，請加大步行距離上限。")
         return
 
-    ok = res[res["可用充電槍"].fillna(0) > 0]
+    def speed(r):
+        kinds = [k for k, col in (("快充", "快充槍"), ("慢充", "慢充槍")) if r[col]]
+        return "、".join(kinds) or "–"
+
+    def spots(r):
+        return f"{int_or_dash(r['可用充電樁'])} / {int_or_dash(r['總充電樁'])}"
+
+    ok = res[res["可用充電樁"].fillna(0) > 0]
     if not ok.empty:
         b = ok.iloc[0]
-        st.success(f"**建議前往：{b['名稱']}**　可用充電槍 {int(b['可用充電槍'])} 支"
-                   f"（共 {int_or_dash(b['充電槍'])} 支）｜充電費 {b['充電費']}｜"
-                   f"距離 {int(b['距離_m'])} 公尺｜步行約 {b['步行_分']} 分鐘")
+        best_card("建議前往", b["名稱"], f"離目的地最近、而且目前有空的充電車位｜{speed(b)}", [
+            ("可用充電車位", f"{int(b['可用充電樁'])} / {int_or_dash(b['總充電樁'])}", "可用 / 共，以充電樁計算"),
+            ("步行", f"{b['步行_分']} 分鐘", f"距離 {int(b['距離_m'])} 公尺"),
+            ("充電費", b["充電費"], f"停車費：{b['停車費']}"),
+        ], float(b["lat"]), float(b["lon"]))
     elif res["有即時資料"].any():
-        st.error("範圍內有即時資料的充電站目前都沒有空槍。")
+        st.error("範圍內有即時資料的充電站目前都沒有空的充電車位。")
     else:
-        st.info("範圍內的充電站都沒有回傳即時狀態，無法確認目前是否有空槍；充電樁數量與價格仍可參考。")
-
-    def gun_txt(r):
-        n = int_or_dash(r["充電槍"])
-        detail = []
-        if r["快充槍"]:
-            detail.append(f"快充 {int(r['快充槍'])}")
-        if r["慢充槍"]:
-            detail.append(f"慢充 {int(r['慢充槍'])}")
-        return f"{n}（{'、'.join(detail)}）" if detail else n
+        st.info("範圍內的充電站都沒有回傳即時狀態，無法確認目前是否有空位；充電樁數量與價格仍可參考。")
 
     show = pd.DataFrame({
         "充電站": res["名稱"],
         "狀態": res["狀態"],
-        "充電樁": res["充電樁"].apply(int_or_dash),
-        "充電槍": res.apply(gun_txt, axis=1),
-        "可用充電槍": res["可用充電槍"].apply(int_or_dash),
+        "充電車位(可用/總共)": res.apply(spots, axis=1),
+        "快充 / 慢充": res.apply(speed, axis=1),
         "充電費": res["充電費"],
         "停車費": res["停車費"],
         DIST_COL: res["距離_m"].round().astype(int),
         "步行(分鐘)": res["步行_分"].astype(int),
     }, index=res.index)
+    add_station_forecast(show, res, [
+        ("抵達預估可用充電位", "ev", "StationID"),
+    ])
     dot_table(show, res, EV_DOTS, "🟢 有空槍　🔴 目前無空槍　⚪ 無即時資料")
+    st.caption("充電車位以充電樁計算：一個充電樁可能有一到兩支槍，但同一時間通常只能充一台車。")
 
     points = [{
         "lon": float(r["lon"]), "lat": float(r["lat"]), "rank_txt": str(rank), "name": str(r["名稱"]),
         "rgb": EV_RGB.get(r["狀態"], (127, 140, 141)),
-        "info": (f"{r['狀態']}｜充電樁 {int_or_dash(r['充電樁'])}、可用充電槍 {int_or_dash(r['可用充電槍'])}\n"
+        "info": (f"{r['狀態']}｜充電車位 {spots(r)}｜{speed(r)}\n"
                  f"充電費 {r['充電費']}｜距離 {int(r['距離_m'])} 公尺"),
     } for rank, r in res.iterrows()]
     draw_map(points, "綠：有空槍、紅：目前無空槍、灰：無即時資料")
@@ -399,7 +577,7 @@ def render_bike():
         show_error(e)
     res = bike.nearby(bike.build_table(stations, avails), origin=origin_coords, radius_m=radius)
 
-    st.caption(f"即時資料：{ut}（本工具 {fetched_at} 抓取，每 15 分鐘更新一次）　｜　原點：{origin}")
+    st.caption(f"即時資料：{ut}（本工具 {fetched_at} 抓取，查詢快取 5 分鐘）　｜　原點：{origin}")
     if res.empty:
         st.warning("範圍內沒有 YouBike 站點，請加大步行距離上限。")
         return
@@ -414,9 +592,12 @@ def render_bike():
     running = res[res["營運中"]]
     if not running.empty:
         b = running.iloc[0]  # 列表已依距離排序，第一個營運中的站就是最近的
-        st.success(f"**距離最近站點：{b['名稱']}**　可借 {rent_txt(b, ' 台')}｜"
-                   f"可還 {int_or_dash(b['可還空位'])} 位｜距離 {int(b['距離_m'])} 公尺｜"
-                   f"步行約 {b['步行_分']} 分鐘")
+        best_card("距離最近站點", b["名稱"], b["站點地址"], [
+            ("可借", f"{int_or_dash(b['可借車輛'])} 台",
+             f"一般 {int_or_dash(b['一般車'])}、電輔 {int_or_dash(b['電輔車'])}"),
+            ("可還空位", f"{int_or_dash(b['可還空位'])} 位", None),
+            ("步行", f"{b['步行_分']} 分鐘", f"距離 {int(b['距離_m'])} 公尺"),
+        ], float(b["lat"]), float(b["lon"]), walking=True)
     else:
         st.error("範圍內的站點目前都暫停營運。")
 
@@ -429,6 +610,10 @@ def render_bike():
         DIST_COL: res["距離_m"].round().astype(int),
         "步行(分鐘)": res["步行_分"].astype(int),
     }, index=res.index)
+    add_station_forecast(show, res, [
+        ("抵達預估可借", "bike_rent", "StationUID"),
+        ("抵達預估可還", "bike_return", "StationUID"),
+    ], walking=True)
     dot_table(show, res, BIKE_DOTS, f"🟢 正常　🟠 可借車輛或可還空位少於 {bike.LOW}　🔴 無車可借或車位已滿　⚪ 暫停營運", walking=True)
 
     points = [{
@@ -492,5 +677,5 @@ with tab_explain:
 - 收費文字格式不一，自動解析可能失準；無法解析者顯示「–」，請以現場公告為準。
 - 並非所有停車場都提供即時車位，沒有即時資料的停車場不會出現在列表中，實際可停的停車場可能比列出的多。
 - 電動車：不是每個充電站都有回傳即時狀態，沒有的會標示「無即時資料」；充電槍可不可用由業者判斷，抵達時狀態可能已改變。充電費以 TDX 資料為準，實際費用請以現場或業者 App 為準。
-- 為節省 API 呼叫次數，即時資料每 15 分鐘更新一次，畫面上的數字最多可能是 15 分鐘前的；抵達時也可能已改變。
+- 汽車即時查詢快取 1 分鐘，充電站與 YouBike 快取 5 分鐘。來源本身也可能延遲，抵達時狀態可能已改變。
 """)
