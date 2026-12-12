@@ -4,6 +4,7 @@
 """
 import math
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from html import escape
 from urllib.parse import urlencode
@@ -19,64 +20,66 @@ import car
 import ev
 import places
 import parking_prediction
+import recommendations
 import travel_time
 from common import origin_label
 
 st.set_page_config(page_title="臺中停車查詢", page_icon="🅿️", layout="wide",
                    initial_sidebar_state="collapsed")
 
+st.title("臺中停車查詢")
+st.caption("輸入目的地，查看附近的停車場、充電站或 YouBike。")
 st.markdown("""
 <style>
-    .block-container { max-width: 76rem; padding-top: 2.75rem; padding-bottom: 3rem; }
-    .parking-hero {
-        background: linear-gradient(115deg, #102c29 20%, #17453d 72%, #215a4a);
-        border: 1px solid #286052;
-        border-radius: 1.25rem;
-        padding: clamp(1.25rem, 3.5vw, 2.75rem);
-        margin-bottom: .6rem;
-        color: #f4fbf7;
-    }
-    .parking-hero h1 {
-        color: inherit; margin: 0; padding: 0;
-        font-size: clamp(1.75rem, 4vw, 2.8rem); line-height: 1.2; letter-spacing: -.035em;
-    }
-    .parking-hero p { margin: .6rem 0 0; color: #d0e7df; font-size: 1rem; }
-    .st-key-trip_query { border-radius: 1rem; }
-    .st-key-trip_query [role="radiogroup"] { flex-wrap: wrap; }
+    .block-container { max-width: 90rem; padding-top: 3rem; }
     .parking-results { overflow-x: auto; margin-bottom: .75rem; }
     .parking-results table { width: auto; margin: 0; font-size: .875rem; line-height: 1.35; }
-    .parking-results th, .parking-results td {
-        padding: .3rem .45rem;
-        text-align: left;
-        vertical-align: middle;
-    }
+    .parking-results th, .parking-results td { padding: .3rem .45rem; text-align: left; vertical-align: middle; }
     .parking-results th { white-space: nowrap; }
     .parking-results td { max-width: 14rem; overflow-wrap: anywhere; }
-    .parking-results td:first-of-type { min-width: 8rem; }
     .parking-results a { font-weight: 650; }
-    .st-key-best_card { border: 2px solid #19705B !important; background: #ffffff; border-radius: 1rem; }
-    .best-badge {
-        display: inline-block; background: #E1F2EA; color: #19705B;
-        font-size: .8rem; font-weight: 600; padding: .15rem .6rem; border-radius: .5rem;
-    }
-    .st-key-best_card p.best-name { font-size: 1.5rem; font-weight: 700; line-height: 1.3; margin: .4rem 0 .1rem; }
-    .st-key-best_card p.best-reason { color: #5b6f69; font-size: .9rem; margin: 0; }
-    .st-key-best_card [data-testid="stMetricValue"] .stMarkdownEllipsis,
-    .st-key-best_card [data-testid="stMetricValue"] p {
-        white-space: normal !important; overflow: visible !important; text-overflow: clip !important;
-        overflow-wrap: anywhere;
-    }
-    .st-key-best_card [class*="_long"] [data-testid="stMetricValue"] { font-size: 1.15rem; line-height: 1.4; }
+    .recommend-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; margin:.6rem 0 .8rem; }
+    .recommend-card { border:1px solid #dce5df; border-top:3px solid #19705B; border-radius:12px; background:#fff; padding:1rem; min-width:0; display:flex; flex-direction:column; gap:.45rem; }
+    .recommend-card.most_spaces { border-top-color:#307FA8; }
+    .recommend-card.cheapest { border-top-color:#C48B2D; }
+    .recommend-title { font-size:.85rem; font-weight:750; color:#52665e; }
+    .recommend-name { font-size:1rem; font-weight:750; line-height:1.35; overflow-wrap:anywhere; }
+    .recommend-name a { color:#172e29; text-decoration:none; }
+    .recommend-name a:hover { text-decoration:underline; }
+    .recommend-value { font-size:1.65rem; font-weight:800; color:#19705B; line-height:1.2; }
+    .most_spaces .recommend-value { color:#307FA8; }
+    .cheapest .recommend-value { color:#A56C1D; }
+    .recommend-meta { display:grid; grid-template-columns:1fr 1fr; gap:.4rem .6rem; font-size:.74rem; line-height:1.4; color:#52665e; margin-top:auto; padding-top:.5rem; border-top:1px solid #e6ece8; }
+    .recommend-meta b { display:block; color:#172e29; font-size:.8rem; overflow-wrap:anywhere; }
+    .recommend-warning { background:#fff3df; color:#8b5208; font-size:.72rem; font-weight:650; align-self:flex-start; padding:.25rem .45rem; border-radius:5px; }
+    .recommend-link { font-size:.78rem; font-weight:650; color:#19705B !important; align-self:flex-end; }
+    @media (max-width:760px) { .recommend-grid { grid-template-columns:1fr; } }
 </style>
-<header class="parking-hero">
-    <h1>臺中停車查詢</h1>
-    <p>輸入目的地，查看附近的停車場、充電站或 YouBike。</p>
-</header>
 """, unsafe_allow_html=True)
 
 with st.container(border=True, key="trip_query"):
     st.subheader("目的地與交通方式")
     mode = st.radio("交通方式", ["汽車", "電動車", "YouBike"], horizontal=True)
+    current_time = pd.Timestamp.now(tz="Asia/Taipei").floor("s")
+    departure_mode = st.radio("預計出發時間", ["現在出發", "指定日期與時間"], horizontal=True,
+                             key="departure_mode")
+    departure_at = current_time
+    if departure_mode == "指定日期與時間":
+        default_departure = (current_time + pd.Timedelta(minutes=30)).ceil("5min")
+        date_col, time_col = st.columns(2)
+        day = date_col.date_input("出發日期", value=default_departure.date(),
+                                 min_value=current_time.date(), key="departure_day", format="YYYY/MM/DD")
+        clock = time_col.time_input("出發時間", value=default_departure.time(),
+                                    step=300, key="departure_clock")
+        departure_at = pd.Timestamp(datetime.combine(day, clock), tz="Asia/Taipei")
+        if departure_at < current_time.floor("min"):
+            st.warning("請選擇現在或未來的出發日期與時間。")
+            st.stop()
+        st.caption(f"預計出發：{departure_at:%Y/%m/%d %H:%M}（台灣時間）。"
+                   "汽車與電動車將以指定時間的交通狀況估算車程；YouBike 使用步行時間。")
+    else:
+        st.caption("以現在時間加上 Google 路程時間，估算抵達時的剩餘車位。")
+    ETA_COL = "現在出發預計多久" if departure_mode == "現在出發" else "預計車程"
     locate = components.declare_component(
         "parking_location", path=str(Path(__file__).resolve().parent / "location_component")
     )
@@ -175,6 +178,8 @@ label = origin_label(origin)          # 例如「勤美」「新光遠百」
 DIST_COL = f"到{label}距離(公尺)"
 result_label = {"汽車": "停車場", "電動車": "充電站", "YouBike": "YouBike 站點"}[mode]
 st.subheader(f"{label}附近的{result_label}")
+if departure_mode == "指定日期與時間":
+    st.caption(f"出發時間 {departure_at:%Y/%m/%d %H:%M}。即時狀態與推薦仍以目前資料為準；請參考各地點的抵達預估數量。")
 
 DEMO = False  # 範例資料只在指令列（python car.py demo 等）使用
 
@@ -252,35 +257,16 @@ def navigation_urls(lat, lon, walking=False):
 
 
 def best_card(badge, name, reason, metrics, lat, lon, walking=False):
-    """
-    建議卡片：大標題 + 重點數字 + 導航按鈕。三種交通方式共用。
-    metrics：[(標題, 數值, 小字說明或 None), ...]
-    導航用的地圖跟著下方「導航地圖」的選擇（預設 Google Maps）。
-    """
-    google_url, apple_url = navigation_urls(lat, lon, walking)
-    url = apple_url if st.session_state.get("navigation_provider") == "Apple 地圖" else google_url
-    with st.container(border=True, key="best_card"):
-        left, right = st.columns([4, 1], vertical_alignment="center")
-        reason_html = f'<p class="best-reason">{escape(reason)}</p>' if reason and reason not in ("–", "—") else ""
-        left.markdown(f'<span class="best-badge">★ {escape(badge)}</span>'
-                      f'<p class="best-name">{escape(name)}</p>{reason_html}', unsafe_allow_html=True)
-        right.link_button("開始導航", url, type="primary", icon=":material/navigation:",
-                          use_container_width=True)
-        for i, (col, (label, value, note)) in enumerate(zip(st.columns(len(metrics)), metrics)):
-            # 太長的數值（例如分時段的充電費）字縮小、自動換行，不要被截掉
-            box = col.container(key=f"best_metric_{i}") if len(str(value)) <= 12 else \
-                col.container(key=f"best_metric_{i}_long")
-            box.metric(label, value, help=note)
+    google, apple = navigation_urls(lat, lon, walking)
+    url = apple if st.session_state.get("navigation_provider") == "Apple 地圖" else google
+    st.markdown(f'<strong>{escape(badge)}：</strong><a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{escape(str(name))}</a>', unsafe_allow_html=True)
+    st.caption(str(reason))
+    st.write(" ｜ ".join(f"{label}：{value}" for label, value, _ in metrics))
 
 
-def dot_table(show, results, dots, legend, walking=False, entrances=None):
+def dot_table(show, results, dots, legend, walking=False, entrances=None, reviews=None):
     provider = st.radio("導航地圖", ["Google Maps", "Apple 地圖"], horizontal=True,
                         key="navigation_provider")
-    if "標記" in show.columns:
-        with st.container(border=True):
-            st.markdown("**圖示說明**")
-            st.markdown("📍 最近　　💰 預估最便宜　　⚡ 有充電樁")
-            st.caption("以本次查詢結果比較，並列皆標示。費用依停留時間估算，充電樁依停車場基本資料。")
     st.caption(f"點地點名稱開啟路線　｜　{legend}")
     table = show.copy()
     table["狀態"] = table["狀態"].map(lambda value: dots.get(value, "⚪"))
@@ -299,6 +285,21 @@ def dot_table(show, results, dots, legend, walking=False, entrances=None):
         table.at[index, name_col] = (
             f'<a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{name}</a>'
         )
+
+    if reviews is not None:
+        st.caption("評分來源：Google Maps。Google 不會逐一驗證評論；點擊評分即可查看詳細評論。")
+        for index, review in reviews.items():
+            if not review:
+                continue
+            rating = review.get("rating")
+            count = review.get("count")
+            label = f"⭐ {rating:.1f}（{count:,} 則）" if rating is not None and count is not None else (
+                f"⭐ {rating:.1f}" if rating is not None else "尚無評分"
+            )
+            table.at[index, "Google 評價"] = (
+                f'<a href="{escape(review["url"], quote=True)}" target="_blank" '
+                f'rel="noopener noreferrer" title="查看 Google Maps 評論">{escape(label)}</a>'
+            )
 
     html = table.reset_index().to_html(escape=False, justify="left", border=0, index=False)
     st.markdown(f'<div class="parking-results">{html}</div>', unsafe_allow_html=True)
@@ -347,24 +348,9 @@ CAR_DOTS = {"有空位": "🟢", "車位少": "🟠", "已滿": "🔴"}
 CAR_RGB = {"有空位": (30, 132, 73), "車位少": (214, 137, 16), "已滿": (192, 57, 43)}
 
 
-def parking_notes(results):
-    nearest = results["距離_m"].min()
-    cheapest = results["預估費用"].min()
-    return pd.Series({
-        index: " ".join(
-            label for label, matches in (
-                ("📍", row["距離_m"] == nearest),
-                ("💰", pd.notna(row["預估費用"]) and row["預估費用"] == cheapest),
-                ("⚡", row["有充電"]),
-            ) if matches
-        ) or "—"
-        for index, row in results.iterrows()
-    })
-
-
 @st.cache_data(ttl=120, show_spinner=False)
-def route_minutes(start, destinations, walking):
-    return travel_time.travel_minutes(start, destinations, walking)
+def route_minutes(start, destinations, walking, departure_time=None):
+    return travel_time.travel_minutes(start, destinations, walking, departure_time=departure_time)
 
 
 def arrival_times(results, walking=False, entrances=None):
@@ -376,7 +362,10 @@ def arrival_times(results, walking=False, entrances=None):
         st.caption("允許瀏覽器定位後，就能計算從目前位置到各地點的時間。可在搜尋框上方重新定位。")
         return dict.fromkeys(results.index)
     try:
-        live = route_minutes(start_coords, tuple(dict.fromkeys(points)), walking)
+        route_departure = None
+        if not walking and departure_mode == "指定日期與時間" and departure_at > pd.Timestamp.now(tz="Asia/Taipei") + pd.Timedelta(seconds=30):
+            route_departure = departure_at.isoformat()
+        live = route_minutes(start_coords, tuple(dict.fromkeys(points)), walking, route_departure)
     except (requests.RequestException, ValueError):
         st.caption("目前無法取得 Google Maps 路程時間。請確認 Routes API 已啟用且金鑰可用。")
         return dict.fromkeys(results.index)
@@ -389,19 +378,23 @@ def arrival_display(minutes):
     return f"{minutes} 分鐘" if minutes is not None else "—"
 
 
-def forecast_display(db, park_id, now, eta, interval=1):
+def arrival_clock(minutes):
+    return (departure_at + pd.Timedelta(minutes=minutes)).strftime("%m/%d %H:%M") if minutes is not None else "—"
+
+
+def forecast_display(db, park_id, departure, eta, interval=1):
     if eta is None:
         return "未取得車程"
     value = parking_prediction.historical_at_arrival(
-        db, park_id, now, eta, interval=interval
+        db, park_id, departure, eta, interval=interval
     )
     return str(value) if value is not None else "無對應時間紀錄"
 
 
 def add_station_forecast(table, results, columns, walking=False):
-    now = pd.Timestamp.now(tz="Asia/Taipei")
     etas = arrival_times(results, walking=walking)
-    table["現在出發預計多久"] = [arrival_display(etas[index]) for index in results.index]
+    table[ETA_COL] = [arrival_display(etas[index]) for index in results.index]
+    table["預計抵達時間"] = [arrival_clock(etas[index]) for index in results.index]
     for name, *_ in columns:
         table[name] = ["未取得車程" if etas[index] is None else "缺少歷史資料"
                        for index in results.index]
@@ -418,11 +411,52 @@ def add_station_forecast(table, results, columns, walking=False):
                         table.at[index, name] = "暫停營運"
                         continue
                     table.at[index, name] = forecast_display(
-                        db, f"{prefix}:{row[id_column]}", now, etas[index], interval=5,
+                        db, f"{prefix}:{row[id_column]}", departure_at, etas[index], interval=5,
                     )
     except sqlite3.Error:
         st.caption("目前無法讀取本機歷史資料庫。")
     st.caption("Demo：以同站歷史資料中最接近抵達時刻的數量作為參考；同樣接近時取日期較新的紀錄。")
+
+
+def render_parking_recommendations(results, predictions, etas, entrances):
+    picks = recommendations.choices(results, predictions)
+    dimensions = (
+        ("nearest", "📍 離目的地最近", "距離資料不足"),
+        ("most_spaces", "🅿️ 抵達時空位最多", "尚無可比較的抵達預估"),
+        ("cheapest", "💰 停車費最便宜", "尚無可比較的費用"),
+    )
+    provider = st.session_state.get("navigation_provider", "Google Maps")
+    st.markdown("### 停車場推薦")
+    cards = []
+    for key, title, missing in dimensions:
+        index = picks[key]
+        if index is None:
+            cards.append(f'<article class="recommend-card {key}"><div class="recommend-title">{escape(title)}</div><div class="recommend-name">{escape(missing)}</div></article>')
+            continue
+        row = results.loc[index]
+        predicted = recommendations.num(predictions.get(index))
+        price = recommendations.num(row["預估費用"])
+        distance = recommendations.num(row["距離_m"])
+        current = recommendations.num(row["剩餘車位"])
+        distance_text = f"{distance:.0f} 公尺" if distance is not None else "—"
+        expected_text = f"{predicted:.0f} 格" if predicted is not None else "無資料"
+        cost_text = f"{price:.0f} 元" if price is not None else "費用未知"
+        current_text = f"{current:.0f} 格" if current is not None else "—"
+        lat, lon = entrances.get(row["CarParkID"], (float(row["lat"]), float(row["lon"])))
+        google, apple = navigation_urls(lat, lon)
+        url = apple if provider == "Apple 地圖" else google
+        warning = "預估抵達時無空位" if predicted == 0 else ("目前已滿" if current == 0 else "")
+        main_value = {"nearest": distance_text, "most_spaces": expected_text, "cheapest": cost_text}[key]
+        details = (("距離", distance_text), ("目前空位", current_text),
+                   ("抵達預估", expected_text), (f"停 {hours:g} 小時", cost_text),
+                   ("預計抵達", arrival_clock(etas.get(index))))
+        details_html = "".join(f'<div>{escape(label)}<b>{escape(value)}</b></div>' for label, value in details)
+        warning_html = f'<span class="recommend-warning">{escape(warning)}</span>' if warning else ""
+        name = escape(str(row["名稱"]))
+        link = escape(url, quote=True)
+        cards.append(f'<article class="recommend-card {key}"><div class="recommend-title">{escape(title)}</div><div class="recommend-value">{escape(main_value)}</div><div class="recommend-name"><a href="{link}" target="_blank" rel="noopener noreferrer">{name}</a></div>{warning_html}<div class="recommend-meta">{details_html}</div><a class="recommend-link" href="{link}" target="_blank" rel="noopener noreferrer">開始導航 ↗</a></article>')
+    st.markdown('<div class="recommend-grid">' + "".join(cards) + '</div>', unsafe_allow_html=True)
+    st.caption("三種推薦獨立比較，最近與最便宜不代表有空位；抵達預估僅比較具有歷史資料的停車場。")
 
 
 def render_parking():
@@ -445,20 +479,6 @@ def render_parking():
         entrances = {}
         st.caption("目前無法載入 TDX 出入口，導航暫用停車場定位。")
 
-    best = res[res["建議"] != ""]
-    if not best.empty:
-        b = best.iloc[0]
-        lat, lon = entrances.get(b["CarParkID"], (float(b["lat"]), float(b["lon"])))
-        cost = f"約 {int(b['預估費用'])} 元" if pd.notna(b["預估費用"]) else "看收費說明"
-        best_card("建議前往", b["名稱"], "離目的地最近、而且目前有空位", [
-            ("剩餘車位", f"{int(b['剩餘車位'])} 位", None),
-            ("步行", f"{b['步行_分']} 分鐘", f"距離 {int(b['距離_m'])} 公尺"),
-            (f"停 {hours:g} 小時", cost, "依停留時間估算，實際以現場收費為準"),
-        ], lat, lon)
-    else:
-        st.error("範圍內目前沒有確定有空位的停車場。")
-
-    now = pd.Timestamp.now(tz="Asia/Taipei").floor("s")
     etas = arrival_times(res, entrances=entrances)
     predictions = {index: ("未取得車程" if eta is None else "缺少歷史資料")
                    for index, eta in etas.items()}
@@ -469,26 +489,45 @@ def render_parking():
                     if etas[index] is None:
                         continue
                     predictions[index] = forecast_display(
-                        db, row["CarParkID"], now, etas[index]
+                        db, row["CarParkID"], departure_at, etas[index]
                     )
         except sqlite3.Error:
             st.caption("無法讀取本機歷史資料庫。")
+    render_parking_recommendations(res, predictions, etas, entrances)
     st.caption("Demo：以 Google 預計抵達時刻查找同一停車場的最接近歷史空位（最多相差 5 分鐘）；同樣接近時取日期較新的紀錄。")
+
+    # Keep only the active displayed result in the browser session; no review database.
+    review_rows = tuple(
+        (str(row["名稱"]), str(row["地址"] or ""), float(row["lat"]), float(row["lon"]))
+        for _, row in res.iterrows()
+    )
+    review_key = (st.session_state.get("search_id"), origin_coords, review_rows)
+    if st.session_state.get("parking_review_key") != review_key:
+        with st.spinner("正在取得 Google Maps 評價…"):
+            st.session_state["parking_review_values"] = places.parking_reviews(review_rows)
+            st.session_state["parking_review_key"] = review_key
+    review_values = st.session_state["parking_review_values"]
+    reviews = {index: item[0] for index, item in zip(res.index, review_values)}
+    if any(item[1] for item in review_values):
+        st.caption("部分 Google 評價暫時無法取得，停車資訊仍可正常查詢。")
+    if any(not review for review in reviews.values()):
+        st.caption("無法確認 Google Maps 停車場身分或沒有評價資料時，顯示「—」。")
 
     show = pd.DataFrame({
         "名稱": res["名稱"],
-        "標記": parking_notes(res),
         "狀態": res["狀態"],
         "剩餘車位": res["剩餘車位"].apply(int_or_dash),
-        "現在出發預計多久": [arrival_display(etas[index]) for index in res.index],
+        ETA_COL: [arrival_display(etas[index]) for index in res.index],
+        "預計抵達時間": [arrival_clock(etas[index]) for index in res.index],
         "抵達預估空位": [predictions[index] for index in res.index],
         DIST_COL: res["距離_m"].round().astype(int),
         "步行(分鐘)": res["步行_分"].astype(int),
         "預估費用(元)": res["預估費用"].apply(int_or_dash),
         "收費說明": res["收費說明"],
+        "Google 評價": "—",
     }, index=res.index)
     dot_table(show, res, CAR_DOTS, "🟢 有空位（10 位以上）　🟠 車位少（1–9 位）　🔴 已滿",
-              entrances=entrances)
+              entrances=entrances, reviews=reviews)
 
     points = [{
         "lon": float(r["lon"]), "lat": float(r["lat"]), "rank_txt": str(rank), "name": str(r["名稱"]),
@@ -657,7 +696,7 @@ with tab_explain:
 - 只考慮汽車，排除機車停車場：基本資料標示機車專用（`IsMotorcycle`=1）、名稱有「機車」、收費說明只提到機車、或即時資料沒有小汽車車位，符合任一條就不列入。剩餘車位只計算小汽車車位（`SpaceType`=1），不含機車格。
 - 排除全月租（一般訪客無法臨停）的停車場。
 - **狀態**：剩餘 0 位為「已滿」，1–9 位為「車位少」，10 位以上為「有空位」。
-- **建議前往**：距離最近、而且目前還有空位的停車場。
+- **三種推薦**：分別依最短距離、抵達預估空位最高、預估費用最低選出停車場；缺少數據不參與該項比較。
 - **預估費用**：從收費文字抓出汽車的每小時 / 每半小時 / 每次（含「每30分鐘」「元/HR」「元/次」等寫法）費率與當日上限，依停留時間計算（不足一單位以一單位計）；有分平假日或時段時，取文字中第一個出現的費率（通常是平日或白天）；部分停車場改用人工整理的費率表。
 
 ### 電動車

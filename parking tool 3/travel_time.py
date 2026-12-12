@@ -23,7 +23,7 @@ def routes_key():
     return google_places_key()
 
 
-def travel_minutes(origin, destinations, walking=False):
+def travel_minutes(origin, destinations, walking=False, departure_time=None):
     key = routes_key()
     if not key:
         raise ValueError("未設定 Google Maps API 金鑰")
@@ -42,6 +42,8 @@ def travel_minutes(origin, destinations, walking=False):
         }
         if not walking:
             payload["routingPreference"] = "TRAFFIC_AWARE"
+            if departure_time:
+                payload["departureTime"] = departure_time
         response = requests.post(ROUTE_MATRIX, json=payload, headers={
             "X-Goog-Api-Key": key,
             "X-Goog-FieldMask": "destinationIndex,status,condition,duration",

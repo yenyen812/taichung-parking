@@ -7,6 +7,12 @@
      搜尋範圍限制在台中
 """
 import json
+import math
+import re
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
+from urllib.parse import urlencode, urlparse
 import os
 import sys
 import time
@@ -215,6 +221,121 @@ def search_google(query):
             "lon": lon,
         })
     return hits
+
+
+
+def parking_search_name(name):
+    """Remove the TDX administrative prefix and its trailing P code."""
+    name = re.sub(r"^[^-]+區-(?:民營|交通局|觀旅局|公有|科博館)-", "", name.strip())
+    return re.sub(r"(?<=[\w\u4e00-\u9fff])P$", "", name, flags=re.IGNORECASE)
+
+
+def _parking_name_key(name):
+    name = unicodedata.normalize("NFKC", parking_search_name(name)).lower()
+    name = name.replace("台", "臺").replace("臺中市", "").replace("臺中", "")
+    name = re.sub(r"(停車場|停車塔|停車站|parking|嘟嘟房)", "", name)
+    name = re.sub(r"(地下|立體|平面)$", "", name)
+    return re.sub(r"[^\w\u4e00-\u9fff]", "", name)
+
+
+def _address_key(address):
+    address = unicodedata.normalize("NFKC", str(address)).replace("台", "臺")
+    address = re.sub(r"^\d{3,6}", "", address.strip())
+    address = re.sub(r"^臺中市[^區]+區", "", address)
+    match = re.search(r"(.+?\d+(?:[-之]\d+)?號)", address)
+    return re.sub(r"\s+", "", match.group(1)) if match else ""
+
+
+def _distance_m(lat, lon, other_lat, other_lon):
+    return math.hypot((lat - other_lat) * 111195,
+                      (lon - other_lon) * 111195 * math.cos(math.radians(lat)))
+
+
+def _match_parking(name, address, lat, lon, candidates):
+    """Conservatively match a parking listing; leave ambiguous matches blank."""
+    target = _parking_name_key(name)
+    if not target:
+        return None
+    address_key = _address_key(address)
+    matches = []
+    for place in candidates:
+        location = place.get("location", {})
+        try:
+            distance = _distance_m(lat, lon, float(location["latitude"]), float(location["longitude"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        label = place.get("displayName", {}).get("text", "")
+        if "parking" not in place.get("types", []) and not re.search(r"停車|parking", label, re.I):
+            continue
+        if place.get("businessStatus") == "CLOSED_PERMANENTLY":
+            continue
+        key = _parking_name_key(label)
+        if not key or distance > 180:
+            continue
+        similarity = SequenceMatcher(None, target, key).ratio()
+        same_address = bool(address_key and address_key == _address_key(place.get("formattedAddress", "")))
+        if target == key:
+            confidence = 3
+        elif min(len(target), len(key)) >= 3 and (target in key or key in target) and distance <= 100 and (same_address or similarity >= .85):
+            confidence = 2
+        elif same_address and distance <= 100 and similarity >= .70:
+            confidence = 1
+        else:
+            continue
+        matches.append((confidence, similarity, distance, place))
+    if not matches:
+        return None
+    matches.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    best = matches[0]
+    if len(matches) > 1:
+        second = matches[1]
+        if best[0] == second[0] and abs(best[1] - second[1]) < .08 and abs(best[2] - second[2]) < 35:
+            return None
+    return best[3]
+
+
+def parking_review(name, address, lat, lon):
+    """Read aggregate review metrics only, not individual reviews."""
+    key = google_places_key()
+    if not key:
+        raise ValueError("缺少 Google Places API 金鑰")
+    query = f"{parking_search_name(name)} 停車場 {address or '臺中市'}"
+    response = requests.post(
+        "https://places.googleapis.com/v1/places:searchText",
+        headers={"X-Goog-Api-Key": key,
+                 "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,"
+                 "places.location,places.types,places.businessStatus,places.rating,"
+                 "places.userRatingCount,places.googleMapsLinks"},
+        json={"textQuery": query, "languageCode": "zh-TW", "regionCode": "TW", "pageSize": 5,
+              "locationBias": {"circle": {"center": {"latitude": lat, "longitude": lon}, "radius": 300.0}}},
+        timeout=12,
+    )
+    response.raise_for_status()
+    hit = _match_parking(name, address, lat, lon, response.json().get("places", []))
+    if not hit:
+        return None
+    url = (hit.get("googleMapsLinks") or {}).get("reviewsUri", "")
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in ("www.google.com", "maps.google.com"):
+        if not hit.get("id"):
+            return None
+        url = "https://www.google.com/maps/search/?" + urlencode({
+            "api": 1, "query": hit.get("displayName", {}).get("text") or parking_search_name(name),
+            "query_place_id": hit["id"],
+        })
+    return {"rating": hit.get("rating"), "count": hit.get("userRatingCount"), "url": url}
+
+
+def parking_reviews(rows):
+    """Query only the parking lots shown in the active result, with bounded concurrency."""
+    def lookup(row):
+        try:
+            return parking_review(*row), False
+        except (requests.RequestException, ValueError):
+            return None, True
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(lookup, rows))
 
 
 def search(query, demo=False):
