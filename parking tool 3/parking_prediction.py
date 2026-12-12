@@ -5,6 +5,7 @@ import gzip
 import shutil
 import tempfile
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from itertools import groupby
@@ -20,19 +21,26 @@ def restore_demo_database():
     archive = DATABASE.with_name("parking_history.demo.gz")
     if DATABASE.exists() or not archive.exists():
         return
-    with tempfile.NamedTemporaryFile(dir=DATABASE.parent, suffix=".sqlite3", delete=False) as temp:
-        target = Path(temp.name)
-        try:
+    target = None
+    try:
+        # Windows cannot rename or delete an open NamedTemporaryFile.
+        with tempfile.NamedTemporaryFile(dir=DATABASE.parent, suffix=".sqlite3", delete=False) as temp:
+            target = Path(temp.name)
             with gzip.open(archive, "rb") as source:
                 shutil.copyfileobj(source, temp)
-            temp.flush()
-            with sqlite3.connect(target) as db:
-                if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                    raise RuntimeError("Demo historical database integrity check failed")
-            if not DATABASE.exists():
-                target.replace(DATABASE)
-        finally:
+
+        # A SQLite connection context commits/rolls back, but does not close.
+        # Close explicitly before replacing the temporary file on Windows.
+        with closing(sqlite3.connect(target)) as db:
+            if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise RuntimeError("Demo historical database integrity check failed")
+
+        if not DATABASE.exists():
+            target.replace(DATABASE)
+    finally:
+        if target is not None:
             target.unlink(missing_ok=True)
+
 
 
 restore_demo_database()
