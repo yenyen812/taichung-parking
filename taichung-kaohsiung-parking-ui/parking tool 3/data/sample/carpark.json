@@ -1,0 +1,123 @@
+{
+ "UpdateTime": "2026-11-20T14:00:00+08:00",
+ "CarParks": [
+  {
+   "CarParkID": "DEMO001",
+   "CarParkName": {
+    "Zh_tw": "範例停車場A"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.151878,
+    "PositionLon": 120.664188
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "小型車每小時30元，當日最高200元；機車每次20元",
+   "EVRechargingAvailable": 1
+  },
+  {
+   "CarParkID": "DEMO002",
+   "CarParkName": {
+    "Zh_tw": "範例停車場B"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.149003,
+    "PositionLon": 120.664877
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "小型車 40元/時",
+   "EVRechargingAvailable": 0
+  },
+  {
+   "CarParkID": "DEMO003",
+   "CarParkName": {
+    "Zh_tw": "範例停車場C"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.153495,
+    "PositionLon": 120.660939
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "每半小時20元，當日最高收費250元",
+   "EVRechargingAvailable": 1
+  },
+  {
+   "CarParkID": "DEMO004",
+   "CarParkName": {
+    "Zh_tw": "範例停車場D"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.147386,
+    "PositionLon": 120.662416
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "計次收費，每次100元",
+   "EVRechargingAvailable": 0
+  },
+  {
+   "CarParkID": "DEMO005",
+   "CarParkName": {
+    "Zh_tw": "範例停車場E"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.151249,
+    "PositionLon": 120.667535
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "依現場公告收費",
+   "EVRechargingAvailable": 1
+  },
+  {
+   "CarParkID": "DEMO006",
+   "CarParkName": {
+    "Zh_tw": "範例停車場F"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.151698,
+    "PositionLon": 120.661923
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "小型車每小時25元",
+   "EVRechargingAvailable": 1
+  },
+  {
+   "CarParkID": "DEMO007",
+   "CarParkName": {
+    "Zh_tw": "範例停車場G"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.157088,
+    "PositionLon": 120.666353
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "每小時20元",
+   "EVRechargingAvailable": 0
+  },
+  {
+   "CarParkID": "DEMO008",
+   "CarParkName": {
+    "Zh_tw": "範例停車場H【月租】"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.151878,
+    "PositionLon": 120.664188
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "全月租場，月租4000元。",
+   "EVRechargingAvailable": 0
+  },
+  {
+   "CarParkID": "DEMO009",
+   "CarParkName": {
+    "Zh_tw": "範例機車停車場"
+   },
+   "CarParkPosition": {
+    "PositionLat": 24.151878,
+    "PositionLon": 120.664188
+   },
+   "Address": "（範例資料）",
+   "FareDescription": "每次20元",
+   "IsMotorcycle": 1,
+   "EVRechargingAvailable": 0
+  }
+ ]
+}

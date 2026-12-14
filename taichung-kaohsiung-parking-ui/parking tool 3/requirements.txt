@@ -1,0 +1,3 @@
+requests
+pandas
+streamlit>=1.41

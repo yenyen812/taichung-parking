@@ -1,0 +1,94 @@
+{
+ "UpdateTime": "2026-11-20T17:00:00+08:00",
+ "Stations": [
+  {
+   "StationID": "DEMO-S1",
+   "StationName": {
+    "Zh_tw": "範例充電站一"
+   },
+   "PositionLat": 24.151338986704996,
+   "PositionLon": 120.66428603294241,
+   "Spaces": 4,
+   "ChargingPoints": 2,
+   "Connectors": [
+    {
+     "Type": 1,
+     "Power": 2,
+     "Quantity": 2
+    },
+    {
+     "Type": 5,
+     "Power": 1,
+     "Quantity": 2
+    }
+   ],
+   "ServiceTime": "24小時",
+   "ParkingRate": "計時/每日/40 元每小時",
+   "ChargingRate": "計度/固定/12 元每度",
+   "Floors": "B1"
+  },
+  {
+   "StationID": "DEMO-S2",
+   "StationName": {
+    "Zh_tw": "範例充電站二"
+   },
+   "PositionLat": 24.149183039885017,
+   "PositionLon": 120.66399068862827,
+   "Spaces": 2,
+   "ChargingPoints": 1,
+   "Connectors": [
+    {
+     "Type": 5,
+     "Power": 1,
+     "Quantity": 2
+    }
+   ],
+   "ServiceTime": "24小時",
+   "ParkingRate": "計時/平日/20元每小時, 計時/假日/50元每小時",
+   "ChargingRate": "計時/固定/30 元每小時",
+   "Floors": "B1"
+  },
+  {
+   "StationID": "DEMO-S3",
+   "StationName": {
+    "Zh_tw": "範例充電站三"
+   },
+   "PositionLat": 24.152147466762486,
+   "PositionLon": 120.66143103790574,
+   "Spaces": 1,
+   "ChargingPoints": 1,
+   "Connectors": [
+    {
+     "Type": 5,
+     "Power": 1,
+     "Quantity": 1
+    }
+   ],
+   "ServiceTime": "24小時",
+   "ParkingRate": "計時/每日/20元每小時(第一小時)，40元每小時(第二小時起)",
+   "ChargingRate": "不收費",
+   "Floors": "B1"
+  },
+  {
+   "StationID": "DEMO-S4",
+   "StationName": {
+    "Zh_tw": "範例充電站四"
+   },
+   "PositionLat": 24.156189867049946,
+   "PositionLon": 120.66635344314136,
+   "Spaces": 2,
+   "ChargingPoints": 1,
+   "Connectors": [
+    {
+     "Type": 1,
+     "Power": 2,
+     "Quantity": 1
+    }
+   ],
+   "ServiceTime": "24小時",
+   "ParkingRate": "",
+   "ChargingRate": "計度/固定/10 元每度",
+   "Floors": "B1"
+  }
+ ]
+}
