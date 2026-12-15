@@ -65,7 +65,7 @@ class VisitorFees(unittest.TestCase):
         self.assertEqual(quote(text,4,start)[0],180)
         self.assertEqual(quote(text,6,start)[0],240)
         self.assertEqual(quote(text,28,start)[0],300)
-        self.assertEqual(quote(text,2,MON.replace(hour=23, minute=3))[0],150)
+        self.assertEqual(quote(text,2,MON.replace(hour=23, minute=3))[0],120)
         self.assertEqual(quote("",4,start,{"half_hour":30,"daily_cap":120})[0],180)
 
     def test_midnight_change_of_tariff(self):

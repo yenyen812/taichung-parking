@@ -16,7 +16,7 @@ class VisitorRates(unittest.TestCase):
             self.assertTrue(car.is_monthly_only({"FareDescription":text}), text)
         for text, price in [("月租3000元。臨停每小時40元",80), ("10/半小時，月租1200元",40), ("汽車40元/0.5hr，月租6000元",160)]:
             self.assertFalse(car.is_monthly_only({"FareDescription":text}), text)
-            self.assertEqual(quote(text,2,NIGHT)[0],price)
+            self.assertEqual(quote(text,2,NIGHT.replace(hour=13))[0],price)
 
     def test_monthly_never_wins(self):
         df = pd.DataFrame({"CarParkID":["a","b"],"僅月租":[True,False],"預估費用":[0,100],"距離_m":[1,50]})
@@ -27,10 +27,25 @@ class VisitorRates(unittest.TestCase):
 
     def test_daily_blocks(self):
         rate = "計次30元/6小時 當日上限60元"
-        self.assertEqual(quote(rate,2,NIGHT)[0],60)
+        self.assertEqual(quote(rate,2,NIGHT)[0],30)
         self.assertEqual(quote(rate,2,NIGHT.replace(hour=22,minute=0))[0],30)
         self.assertEqual(quote(rate,13,NIGHT.replace(hour=0))[0],60)
         self.assertEqual(quote("計次30元/6小時",2,NIGHT)[0],30)
+
+    def test_minimum_hour(self):
+        rate = "每小時50元，每半小時25元【未滿一小時以一小時計費；逾一小時以上，未滿半小時以半小時計費】"
+        start = NIGHT.replace(hour=13)
+        for hours, price in [(0.5,50),(1,50),(1.5,75)]:
+            self.assertEqual(quote(rate,hours,start)[0],price)
+        self.assertIsNone(quote("15元/半小時或50元/次",2,start)[0])
+
+    def test_short_stay_and_reset(self):
+        self.assertEqual(quote("每半小時20元",29/60,NIGHT)[0],40)
+        self.assertEqual(quote("每半小時20元",0.5,NIGHT)[0],20)
+        self.assertEqual(quote("計次30元/6小時，隔日另計",2,NIGHT)[0],60)
+        text = "平日10元/半小時，假日15元/半小時(30分鐘內離場免費，當日上限100元)"
+        for day in (15,19):
+            self.assertEqual(quote(text,.5,NIGHT.replace(day=day))[0],0)
 
     def test_elapsed_limits(self):
         rate = "每半小時40元(進場每12小時內連續停放最高收費300元)"
@@ -42,7 +57,7 @@ class VisitorRates(unittest.TestCase):
         for rate,hours,value in [
             ("平日及假日都是50元/半小時",2,200),
             ("交通局免費",2,0),
-            ("15元/半小時或50元/次",2,50),
+            ("15元/半小時或50元/次",2,None),
             ("平日15元/半小時，當日最高120元；假日15元/半小時，當日最高150元；夜間優惠:20:00~8:00 最高上限 80元",5,80),
             ("第一小時20元，第二小時起10元/半小時，當日上限200元",2,40),
             ("前半小時20元，後續每半小時10元（當日最高收費150元）",2,50),
@@ -82,3 +97,21 @@ class CarSearchEligibility(unittest.TestCase):
         _, reasons = parking_recommendations(df,dict.fromkeys(df.index,9))
         self.assertEqual(set(reasons),{16})
         self.assertTrue(car.apply_fares(df.iloc[:5].copy(),2,arrivals).empty)
+
+
+class SharedCapRules(unittest.TestCase):
+    def test_midnight_does_not_start_a_billing_unit(self):
+        for price in (10,15,35):
+            for window in ("20:00~08:00","21:30~07:15"):
+                rate = f"每半小時{price}元，當日上限500元；{window}最高上限200元"
+                for minute in (31,40,59):
+                    start = NIGHT.replace(minute=minute)
+                    self.assertEqual(quote(rate,.5,start)[0],price)
+                    self.assertEqual(quote(rate,2,start)[0],4*price)
+
+    def test_day_labels_and_night_budget(self):
+        for weekday,sunday,limit in [(60,80,100),(40,90,120)]:
+            rate = f"{weekday}/H（平日）{sunday}/H（日）；21:30~07:15最高上限{limit}元"
+            self.assertEqual(quote(rate,2,NIGHT.replace(day=20,hour=13))[0],2*sunday)
+            self.assertEqual(quote(rate,2,NIGHT.replace(hour=13))[0],2*weekday)
+            self.assertEqual(quote(rate,3,NIGHT)[0],min(limit,3*weekday))

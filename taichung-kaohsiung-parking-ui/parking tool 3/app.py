@@ -18,7 +18,7 @@ import streamlit.components.v1 as components
 import bike
 import youbike_prediction
 import car
-import fares
+import charging_estimate
 import ev
 import places
 import parking_prediction
@@ -120,10 +120,11 @@ elif trip is None:
         query = destination.text_input("目的地", key=f"destination_{city}",
             placeholder="輸入地址或景點，例如高雄巨蛋" if kh else "輸入地址或景點，例如勤美誠品綠園道")
         submitted = action.button("搜尋", type="primary", width="stretch")
-        with st.popover("調整抵達時間", icon=":material/schedule:"):
-            target = arrival_picker(current_time)
-        if target is not None:
-            st.caption(f"預計 {target:%m/%d %H:%M} 抵達（台灣時間）")
+        if mode != "電動車":
+            with st.popover("調整抵達時間", icon=":material/schedule:"):
+                target = arrival_picker(current_time)
+            if target is not None:
+                st.caption(f"預計 {target:%m/%d %H:%M} 抵達（台灣時間）")
         if submitted or query.strip() != st.session_state.get("searched_query", ""):
             st.session_state["searched_query"] = query.strip()
             st.session_state["destination_hits"] = []
@@ -169,14 +170,16 @@ else:
 
 car_mode = preview or st.session_state.get("trip_mode", "汽車") == "汽車"
 bike_mode = not preview and st.session_state.get("trip_mode") == "YouBike"
-filters = st.columns(4 if car_mode or bike_mode else 3)
+filters = st.columns(4 if car_mode or bike_mode else 2)
 mode = filters[0].selectbox("交通工具", MODES, key="demo_mode" if preview else "trip_mode", disabled=preview)
 if mode == "YouBike":
     with filters[1]:
         bike_action = bike_picker()
-with filters[2 if bike_mode else 1]:
-    target_arrival = arrival_picker(current_time, preview)
-radius = filters[3 if bike_mode else 2].slider("步行距離上限", 100, 1000, 500, 50, format="%d 公尺", key="trip_radius")
+target_arrival = None
+if mode != "電動車":
+    with filters[2 if bike_mode else 1]:
+        target_arrival = arrival_picker(current_time, preview)
+radius = filters[3 if bike_mode else 2 if car_mode else 1].slider("步行距離上限", 100, 1000, 500, 50, format="%d 公尺", key="trip_radius")
 hours = filters[3].slider("停留時間", 0.5, 12.0, 2.0, 0.5, format="%.1f 小時", key="trip_hours") if mode=="汽車" else 2.0
 ETA_COL = ("目前" if target_arrival is not None else "預計") + ("步行時間" if mode=="YouBike" else "車程")
 start_coords = None if preview else departure_location()
@@ -244,6 +247,11 @@ def load_car_live(city):
 @st.cache_data(ttl=STATIC_TTL)
 def load_ev_static(city):
     return ev.fetch_static(demo=DEMO, city=city)
+
+
+@st.cache_data(ttl=4 * 3600)
+def load_ev_connectors(city):
+    return ev.fetch_connectors(city)
 
 
 @st.cache_data(ttl=300)
@@ -347,50 +355,30 @@ def forecast_offsets(etas):
     return dict.fromkeys(etas, minutes)
 
 
-def station_forecasts(results, cycling):
+def bike_forecasts(results):
     table = pd.DataFrame(index=results.index)
-    etas = arrival_times(results, walking=cycling)
+    etas = arrival_times(results, walking=True)
     table[ETA_COL] = [arrival_display(etas[index]) for index in results.index]
     table["預計抵達時間"] = [arrival_clock(etas[index]) for index in results.index]
-    if cycling:
-        table["可借"] = table["可還"] = ""
-        for index, row in results.iterrows():
-            eta = etas[index]
-            arrival = target_arrival
-            if arrival is None and eta is not None:
-                arrival = departure_at + pd.Timedelta(minutes=float(eta))
-            if not row["營運中"]:
-                values = ("暫停營運",) * 2
-            elif arrival is None:
-                values = ("未取得路程時間",) * 2
-            else:
-                try:
-                    prediction = youbike_prediction.forecast(city, row["StationUID"], arrival)
-                    values = prediction if prediction is not None else ("此站無預測資料",) * 2
-                except (OSError, EOFError, ValueError, TypeError):
-                    values = ("預測暫時無法使用",) * 2
-            table.at[index, "可借"], table.at[index, "可還"] = map(str, values)
-        return table
-
-    offsets = forecast_offsets(etas)
-    table["可用"] = ["未取得路程時間" if offsets[i] is None else "缺少歷史資料"
-                    for i in results.index]
-    if not any(value is not None for value in offsets.values()):
-        return table
-    cutoff = int(current_time.timestamp() // 300) * 5 if kh else None
-    database = parking_prediction.KH_DATABASE if kh else parking_prediction.DATABASE
-    if not database.is_file():
-        st.caption("缺少歷史資料庫，暫無預估。")
-        return table
-    try:
-        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
-            for i, row in results.iterrows():
-                table.at[i, "可用"] = forecast_display(
-                    db, f"ev:{row['StationID']}", departure_at, offsets[i], interval=5, before=cutoff,
-                )
-    except sqlite3.Error:
-        st.caption("目前無法讀取本機歷史資料庫。")
+    table["可借"] = table["可還"] = ""
+    for index, row in results.iterrows():
+        eta = etas[index]
+        arrival = target_arrival
+        if arrival is None and eta is not None:
+            arrival = departure_at + pd.Timedelta(minutes=float(eta))
+        if not row["營運中"]:
+            values = ("暫停營運",) * 2
+        elif arrival is None:
+            values = ("未取得路程時間",) * 2
+        else:
+            try:
+                prediction = youbike_prediction.forecast(city, row["StationUID"], arrival)
+                values = prediction if prediction is not None else ("此站無預測資料",) * 2
+            except (OSError, EOFError, ValueError, TypeError):
+                values = ("預測暫時無法使用",) * 2
+        table.at[index, "可借"], table.at[index, "可還"] = map(str, values)
     return table
+
 
 
 def render_parking():
@@ -467,7 +455,7 @@ def render_parking():
                             estimate=forecast if n is not None else "—",
                             when_label=escape(arrival_clock(etas[i]) if n is not None else forecast),
                             walk=f"{r['步行_分']:.0f}", distance=f"{r['距離_m']:.0f}",
-                            second_label="抵達預估", fact_label=f"停車 {hours:g} 小時", fact_value=price,
+                            second_label="預估抵達時空位", fact_label=f"停車 {hours:g} 小時", fact_value=price,
                             symbol=str(ranks[i]) if i in ranks else ("★" if reason else "P"),
                             shade=15 if i in ranks else (55 if reason else 98),
                             size=21 if i in ranks else (17 if reason else 14)))
@@ -503,7 +491,14 @@ def show_map(markers, key):
     ]
     deck=pdk.Deck(map_style="light",layers=layers,
         initial_view_state=pdk.ViewState(latitude=lat,longitude=lon,zoom=14.9-math.log2(radius/500)),
-        tooltip=design.parking_tooltip(cycling=key == "bike_map"))
+        tooltip=design.parking_tooltip(cycling=key == "bike_map", charging=key == "ev_map"))
+    if key == "parking_map":
+        legend = "★ 單項推薦（距離最近、費用最低或抵達空位最多）　·　1–3 綜合推薦名次"
+    elif key == "bike_map":
+        legend = f"★ 預估抵達時可{bike_action}的最近站點"
+    else:
+        legend = "★ 目前有可用充電樁的最近站點"
+    st.caption(legend)
     design.follow_marker()
     st.pydeck_chart(deck, key=key, height=560, on_select=select_marker)
     return st.session_state.pop(key + "_clicked", None)
@@ -523,9 +518,6 @@ def parking_details(row,coords,when,info):
         if review and review.get("rating") is not None:
             st.markdown(f"★ {review['rating']:.1f} · [Google 評價]({review['url']})")
     navigation_buttons(coords)
-    st.caption(row["費率來源"])
-    if fares.SPECIAL.search(row["收費說明"]):
-        st.caption("此場另有身分或消費相關規定。估價未套用優惠，請查看收費方式確認資格。")
     if row["收費說明"]:
         with st.expander("查看收費方式"):
             st.write(str(row["收費說明"]))
@@ -539,50 +531,36 @@ def count_text(value, unit):
 
 
 def show_stations(res, updated, *, cycling):
-    forecasts = station_forecasts(res, cycling)
+    forecasts = bike_forecasts(res) if cycling else None
     if cycling:
         id_column = "StationUID"
         metric, unit = ("可借", "台") if bike_action == "借車" else ("可還", "位")
         best = recommendations.bike_choice(res, forecasts[metric], radius)
         if best is not None:
-            reason = f"最近可{bike_action}站點 · 抵達預估{metric} {count_text(forecasts.at[best, metric], unit)}"
+            reason = f"最近可{bike_action}站點"
         elif res["營運中"].any() and (target_arrival is not None or start_coords is not None):
             st.caption(f"範圍內沒有可推薦的{bike_action}站點，請調整抵達時間或步行距離。")
     else:
         id_column = "StationID"
-        best = recommendations.ev_choice(res, forecasts["可用"])
+        best = recommendations.ev_choice(res, res["可用充電樁"])
         if best is not None:
-            reason = f"距離最近 · 抵達預估可用 {count_text(forecasts.at[best, '可用'], '座')}"
-        elif target_arrival is None and start_coords is None:
-            st.caption("請指定抵達時間或允許定位，以取得充電站推薦。")
-        elif forecasts["可用"].map(recommendations.num).notna().any():
-            st.caption("有預估資料的充電站在抵達時都沒有可用充電樁。")
+            reason = "目前有可用充電樁的最近站點"
         else:
-            st.caption("查無抵達時段的充電樁預估，暫無推薦。")
+            st.caption("範圍內目前沒有已確認可用的充電樁。")
     markers = []
     for i, r in res.iterrows():
-        f = forecasts.loc[i]
         if cycling:
-            rent = count_text(f["可借"], "台")
-            free = count_text(f["可還"], "位")
-            prediction = f"借 {rent} · 還 {free}" if bike_action == "借車" else f"還 {free} · 借 {rent}"
-            if rent == "—":
-                prediction = f["可借"]
-            metrics = dict(arrival_label=escape(f["預計抵達時間"]), prediction=escape(prediction),
-                           live_label="目前可借", live_count=count_text(r["可借車輛"], "台"),
-                           second_label="可還空位", estimate=count_text(r["可還空位"], "位"),
-                           when_label="總車柱 " + int_or_dash(r["總車柱"]),
-                           fact_label="一般車 / 電輔車",
-                           fact_value=f"{int_or_dash(r['一般車'])} / {int_or_dash(r['電輔車'])} 台")
+            f = forecasts.loc[i]
+            current = r["可借車輛"] if metric == "可借" else r["可還空位"]
+            estimate = count_text(f[metric], unit)
+            metrics = dict(live_label="當前" + metric, live_count=count_text(current, unit),
+                           second_label="預估抵達時" + metric, estimate=estimate,
+                           when_label=escape(str(f[metric] if estimate == "—" else f["預計抵達時間"])))
         else:
-            estimate = count_text(f["可用"], "座")
-            metrics = dict(live_label="目前可用充電樁", live_count=count_text(r["可用充電樁"], "座"),
-                           second_label="抵達預估", estimate=estimate,
-                           when_label=escape(f["預計抵達時間"] if estimate != "—" else f["可用"]),
-                           fact_label="快充槍 / 慢充槍",
-                           fact_value=f"{int_or_dash(r['快充槍'])} / {int_or_dash(r['慢充槍'])} 支")
+            metrics = dict(live_label="當前可用充電樁", live_count=count_text(r["可用充電樁"], "座"),
+                           fact_label=r["功率標籤"], fact_value=r["槍額定功率"])
         markers.append(dict(park=str(r[id_column]), lat=float(r.lat), lon=float(r.lon),
-                            title=escape(str(r["名稱"])), state=escape(str(r["狀態"])),
+                            title=escape(str(r["名稱"])), state=(("" if r["營運中"] else "暫停營運") if cycling else escape(str(r["狀態"]))),
                             subtitle=escape(reason if i == best else r["站點地址"] or result_label),
                             walk=f"{r['步行_分']:.0f}", distance=f"{r['距離_m']:.0f}",
                             symbol="★" if i == best else ("B" if cycling else "E"),
@@ -590,27 +568,58 @@ def show_stations(res, updated, *, cycling):
     selected = show_map(sorted(markers, key=lambda m: m["size"]), "bike_map" if cycling else "ev_map")
     for i, marker in zip(res.index, markers):
         if marker["park"] == selected:
-            station_details(res.loc[i], marker, forecasts.loc[i], updated, cycling)
+            station_details(res.loc[i], marker, forecasts.loc[i] if cycling else None, updated, cycling)
             break
+
+
+def show_charging_estimate(row):
+    st.subheader("充電估算")
+    left, right = st.columns(2)
+    current = left.number_input("目前電量（%）", 0, 100, 20, key="ev_current_soc")
+    target = right.number_input("目標電量（%）", 0, 100, 80, key="ev_target_soc")
+    capacity = st.slider("電池容量（kWh）", 40, 100, 60, key="ev_capacity")
+    if target < current:
+        st.info("請將目標電量設為目前電量以上。")
+        return
+    powers = row["估算功率"]
+    options = [(power, mode) for power, modes in powers.items() for mode in sorted(modes, key=str)]
+    def gun_label(option):
+        power, mode = option
+        return f"{power:g} kW · " + {1: "慢充 AC", 2: "快充 DC"}.get(mode, "類型未提供")
+    kw, mode = options[0] if options else (None, None)
+    if len(options) > 1:
+        kw, mode = st.selectbox("充電槍額定功率", options, format_func=gun_label,
+                                key=f"ev_gun_{city}_{row['StationID']}")
+    elif options:
+        st.caption(gun_label(options[0]))
+    kwh, hours, energy_fee, park_fee = charging_estimate.estimate(
+        current, target, capacity, kw, {mode}, row["充電費原文"], row["停車費原文"],
+        pd.Timestamp.now(tz="Asia/Taipei"))
+    duration = "功率未提供"
+    if hours is not None:
+        h, m = divmod(math.ceil(round(hours*60, 8)), 60)
+        duration = f"{h} 小時 {m} 分鐘" if h else f"{m} 分鐘"
+    energy_col, time_col = st.columns(2)
+    energy_col.metric("需充電量", f"{kwh:.2f} 度")
+    time_col.markdown(f"預估充電時間\n\n**{duration}**")
+    def money(value):
+        return "無法估算" if value is None else f"NT$ {value:,.2f}"
+    total = energy_fee + park_fee if energy_fee is not None and park_fee is not None else None
+    st.metric("預估總費用", money(total))
+    st.caption(f"充電費 {money(energy_fee)}　＋　停車費 {money(park_fee)}")
+    st.caption("假設現在開始、充完即離場。時間按額定功率估算，未計充電損耗、車輛限功率及高電量降速。")
 
 
 @st.dialog("YouBike 站點詳情" if mode == "YouBike" else "充電站詳情")
 def station_details(row, marker, f, updated, cycling):
-    facts = [(ETA_COL, f[ETA_COL]), ("預計抵達時間", f["預計抵達時間"])]
-    if cycling:
-        counts = [("可借", "台"), ("可還", "位")]
-        if bike_action == "還車":
-            counts.reverse()
-        for label, unit in counts:
-            value = count_text(f[label], unit)
-            facts.append(("抵達預估" + label, f[label] if value == "—" else value))
-    else:
-        facts.insert(0, ("充電樁總數", count_text(row["總充電樁"], "座")))
+    facts = [(ETA_COL, f[ETA_COL]), ("預計抵達時間", f["預計抵達時間"])] if cycling else []
+    if not cycling:
         facts.extend([("樓層", row["樓層"]), ("營業時間", row["營業時間"])])
     design.detail_summary(marker, row["站點地址"], facts)
     navigation_buttons((marker["lat"], marker["lon"]), walking=cycling)
     if not cycling:
-        with st.expander("查看充電費與停車費", expanded=True):
+        show_charging_estimate(row)
+        with st.expander("查看充電費與停車費"):
             st.text("充電費　" + str(row["充電費"]))
             st.text("停車費　" + str(row["停車費"]))
     if updated:
@@ -624,7 +633,15 @@ def render_stations(cycling):
         live, updated, _ = (load_bike_live if cycling else load_ev_live)(city)
     except Exception as e:
         show_error(e)
-    res = source.nearby(source.build_table(stations, live), origin=origin_coords, radius_m=radius)
+    if cycling:
+        table = bike.build_table(stations, live)
+    else:
+        try:
+            connectors = load_ev_connectors(city)
+        except (requests.RequestException, RuntimeError, ValueError):
+            connectors = []
+        table = ev.build_table(stations, live, connectors)
+    res = source.nearby(table, origin=origin_coords, radius_m=radius)
     if res.empty:
         st.warning(f"範圍內沒有{result_label}，請加大步行距離上限。")
         return

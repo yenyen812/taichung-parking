@@ -63,12 +63,15 @@ def trend(park,arrival):
     st.altair_chart((chart.mark_area(color='#393939',opacity=.12)+chart.mark_line(color='#202020')+point.mark_circle(size=115,color='black',stroke='white',strokeWidth=2,opacity=1)).properties(height=155),use_container_width=True)
 
 
-def parking_tooltip(cycling=False):
+def parking_tooltip(cycling=False, charging=False):
     """Map hover card. Values interpolated by deck.gl are escaped by the caller."""
-    bike_row = """
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:5px;font-size:13px;padding:10px 0 0;margin-top:10px;border-top:1px solid #eee">
-    <span>抵達預估<br><small>{arrival_label}</small></span><strong>{prediction}</strong>
-  </div>""" if cycling else ""
+    second_card = "" if charging else """
+    <div style="flex:1;background:#1c1c1c;color:white;padding:11px 12px;border-radius:12px">
+      <div style="font-size:12px;color:#ddd">{second_label}</div>
+      <b style="display:block;font-size:26px;line-height:1.35">{estimate}</b>
+      <div style="font-size:12px;color:#ddd">{when_label}</div>
+    </div>"""
+    fact_row = "" if cycling else '<div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-top:6px"><span>{fact_label}</span><strong>{fact_value}</strong></div>'
     return {
         "html": """
 <div class="parking-summary" style="padding:16px 17px 13px">
@@ -85,15 +88,10 @@ def parking_tooltip(cycling=False):
       <b style="display:block;font-size:26px;line-height:1.35">{live_count}</b>
       <div style="font-size:12px;color:#595959">{state}</div>
     </div>
-    <div style="flex:1;background:#1c1c1c;color:white;padding:11px 12px;border-radius:12px">
-      <div style="font-size:12px;color:#ddd">{second_label}</div>
-      <b style="display:block;font-size:26px;line-height:1.35">{estimate}</b>
-      <div style="font-size:12px;color:#ddd">{when_label}</div>
-    </div>
+""" + second_card + """
   </div>
   <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px"><span>步行 {walk} 分鐘</span><strong>{distance} 公尺</strong></div>
-  <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-top:6px"><span>{fact_label}</span><strong>{fact_value}</strong></div>
-""" + bike_row + """</div>
+""" + fact_row + """</div>
 <div style="background:#fafafa;border-top:1px solid #eee;padding:10px 17px;font-size:12px;font-weight:600;display:flex;justify-content:space-between"><span>點選標記查看詳情與導航</span><span>↗</span></div>
 """,
         "style": {"backgroundColor":"#fff","color":"#151515","borderRadius":"18px",
@@ -136,6 +134,9 @@ def follow_marker():
 
 
 def detail_summary(m, address, extra=()):
+    second_card = f"""<div>{m['second_label']}<b>{m['estimate']}</b><small>{m['when_label']}</small></div>""" if "second_label" in m else ""
+    fact_row = (f'<div class="fact"><span>{m["fact_label"]}</span><strong>{m["fact_value"]}</strong></div>'
+                if "fact_label" in m else "")
     facts = "".join(
         f'<div class="fact"><span>{escape(str(label))}</span><strong>{escape(str(value))}</strong></div>'
         for label, value in extra
@@ -150,6 +151,7 @@ def detail_summary(m, address, extra=()):
     .park-detail small{{font-size:13px;color:#666}}
     .park-detail .pair{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0 10px}}
     .park-detail .pair div{{background:#f2f2f2;padding:14px;border-radius:16px}}
+    .park-detail .pair div:only-child{{grid-column:1 / -1}}
     .park-detail .pair div:last-child{{background:#191919;color:white}}
     .park-detail .pair div:last-child small{{color:#ddd}}
     .park-detail b{{display:block;font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}}
@@ -166,9 +168,9 @@ def detail_summary(m, address, extra=()):
       {('<div style="margin-top:10px;font-weight:600">★ '+m['subtitle']+'</div>') if m['symbol'] in ('★', '1', '2', '3') else ''}
       <div class="pair">
         <div>{m['live_label']}<b>{m['live_count']}</b><small>{m['state']}</small></div>
-        <div>{m['second_label']}<b>{m['estimate']}</b><small>{m['when_label']}</small></div>
+        {second_card}
       </div>
       <div class="fact"><span>步行至目的地</span><strong>{m['walk']} 分鐘 · {m['distance']} 公尺</strong></div>
-      <div class="fact"><span>{m['fact_label']}</span><strong>{m['fact_value']}</strong></div>
+      {fact_row}
       {facts}
     </section>""")

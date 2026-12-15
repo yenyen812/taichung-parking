@@ -11,6 +11,8 @@
 """
 import json
 import os
+import re
+from collections import defaultdict
 import sys
 import time
 
@@ -65,6 +67,11 @@ def fetch_static(demo=False, force=False, city=CITY):
     return stations
 
 
+def fetch_connectors(city):
+    path = station_path("/v1/EV/Connector/City/Taichung", city)
+    return _unwrap(tdx_get(path), "Connectors")[0]
+
+
 def fetch_live(demo=False, city=CITY):
     """充電槍即時狀態。回傳 (清單, 更新時間)。"""
     data = _load_sample("ev_live.json") if demo else tdx_get(station_path(LIVE_PATH, city))
@@ -108,8 +115,30 @@ def clean_rate(text):
     return "、".join(parts) if parts else str(text)
 
 
-def build_table(stations, lives):
+def build_table(stations, lives, connectors=()):
     """充電站基本資料 + 充電槍即時狀態（以 StationID 合併）。"""
+    available_keys = {(r.get("StationID"), r.get("ChargingPointID"), r.get("ConnectorID"))
+                      for r in lives if r.get("ConnectorStatus") == AVAILABLE}
+    station_power = defaultdict(set)
+    available_power = defaultdict(set)
+    station_modes = defaultdict(set)
+    available_modes = defaultdict(set)
+    for spec in connectors:
+        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(kw|w)\s*",
+                             str(spec.get("PowerRating", "")), re.I)
+        if not match:
+            continue
+        kw = float(match[1]) / (1000 if match[2].lower() == "w" else 1)
+        if kw <= 0:
+            continue
+        key = (spec.get("StationID"), spec.get("ChargingPointID"), spec.get("ConnectorID"))
+        mode = spec.get("Power")
+        station_modes[key[0], kw].add(mode)
+        station_power[key[0]].add(kw)
+        if all(key) and key in available_keys:
+            available_power[key[0]].add(kw)
+            available_modes[key[0], kw].add(mode)
+
     live_total, live_ok = {}, {}
     for s in lives:
         sid = s.get("StationID")
@@ -157,6 +186,13 @@ def build_table(stations, lives):
             "可用充電樁": len(pile_ok.get(sid, ())) if has_live else None,
             # 總樁數：有即時資料就用即時資料的樁數，和「可充」用同一份資料才不會兜不起來
             "總充電樁": len(pile_all[sid]) if has_live else _int(st.get("ChargingPoints")),
+            "功率標籤": "可用槍額定功率" if live_ok.get(sid) else "本站槍額定功率",
+            "估算功率": {kw: (available_modes if live_ok.get(sid) else station_modes)[sid, kw]
+                         for kw in sorted(available_power[sid] if live_ok.get(sid) else station_power[sid])},
+            "充電費原文": st.get("ChargingRate") or "",
+            "停車費原文": st.get("ParkingRate") or "",
+            "槍額定功率": " / ".join(f"{kw:g} kW" for kw in sorted(
+                available_power[sid] if live_ok.get(sid) else station_power[sid])) or "未提供",
             "充電費": clean_rate(st.get("ChargingRate")),
             "停車費": clean_rate(st.get("ParkingRate")),
             "營業時間": st.get("ServiceTime") or "–",

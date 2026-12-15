@@ -149,7 +149,7 @@ def general_terms(text):
     s = re.sub(r"(\d+)/次", r"\1元/次", s)
     s = re.sub(r"^(?!24小時)([1-9]\d*)小時(\d+)元(?=[。;]|$)", r"\2元/\1小時", s)
     s = s.replace("24HR", "24小時").replace("當日停放最高", "當日最高")
-    s = s.replace("計價至午夜12時算一日,隔日另計", "").replace("逾日自翌日零時起算", "")
+    s = s.replace("計價至午夜12時算一日,隔日另計", "隔日另計").replace("逾日自翌日零時起算", "隔日另計")
     s = s.replace("每半小時20日元", "每半小時20元").replace("2.假:", "2.假日:")
     s = re.sub(r"^(交通局免費|免費停車場|免費場)$", "免費", s.strip())
     s = re.sub(r"(\d+)元/次\(每(\d+)小時計一次", r"\1元/\2小時(", s)
@@ -440,39 +440,37 @@ def _visitor_windows(rate, arrival, hours):
     return total, "一般訪客 · 日間按小時，夜間按公告單位"
 
 
-def _night_limit(base, arrival, hours, ceiling):
-    """Keep one 20–08 ceiling across midnight and one daily budget per date."""
+def _night_limit(base, arrival, hours, ceiling, opening, closing):
+    """Bill each started unit once. Attribute it to its start date and cap window."""
     end = arrival + timedelta(hours=hours)
-    start = arrival
-    spent = {}
-    night_left = ceiling
+    unit_start = arrival
+    daily_spend = {}
+    night_spend = {}
     total = 0
-    while start < end:
-        day = 8 <= start.hour < 20
-        split = 8 if start.hour < 8 else 20 if day else 24
-        boundary = start.replace(hour=0, minute=0, second=0, microsecond=0)+timedelta(hours=split)
-        if split == 24 and not DAILY.search(base):
-            boundary += timedelta(hours=8)
-        stop = min(end, boundary)
-        part = day_terms(base, holiday(start.date()))
+    while unit_start < end:
+        date = unit_start.date()
+        part = (weekly_terms(base, unit_start) if WEEK_RANGE.search(base)
+                else day_terms(base, holiday(date)))
         if not part:
             return None, UNCLEAR
-        amount, _ = _quote_period(CAP.sub("", part), (stop-start).total_seconds()/3600, start, None)
-        if amount is None:
-            return None, UNCLEAR
         cap = CAP.search(part)
-        used = spent.get(start.date(), 0)
+        tariff = CAP.sub("", part)
+        fare = parse_fare(tariff)
+        minutes = 30 if fare["half_hour"] is not None else 60
+        amount, _ = _quote_period(tariff, minutes/60, unit_start, None)
+        if amount is None or (fare["half_hour"] is None and fare["hourly"] is None):
+            return None, UNCLEAR
         if cap:
-            amount = min(amount, int(cap[1])-used)
-        if day:
-            night_left = ceiling
-        else:
-            amount = min(amount, night_left)
-            night_left -= amount
-        spent[start.date()] = used + amount
+            amount = min(amount, int(cap[1])-daily_spend.get(date, 0))
+        minute = unit_start.hour*60 + unit_start.minute
+        if (minute-opening) % 1440 < (closing-opening) % 1440:
+            night = date - timedelta(days=int(minute < opening))
+            amount = min(amount, ceiling-night_spend.get(night, 0))
+            night_spend[night] = night_spend.get(night, 0) + amount
+        daily_spend[date] = daily_spend.get(date, 0) + amount
         total += amount
-        start = stop
-    return total, f"分時估算 · 20:00 至翌日 08:00 上限 {ceiling} 元"
+        unit_start += timedelta(minutes=minutes)
+    return total, f"按計費單位起始時間計價 · 時段上限 {ceiling} 元"
 
 
 ENTRY_STATUS = r"(?:只出不進|禁止(?:進|入)場|不開放(?:進|入)場)"
@@ -506,6 +504,18 @@ def entry_terms(text, arrival):
 
 
 def quote(text, hours, arrival=None, manual=None):
+    amount, note = _quote_actual(text, hours, arrival, manual)
+    if 0 < hours < 0.5 and amount is not None and amount > 0:
+        # Entry concessions are decided using the real stay. Charge the one-hour
+        # minimum using the arrival tariff, without adding a fictional exit date.
+        first_hour, basis = _quote_actual(text, 1, arrival, manual)
+        if first_hour is None:
+            return None, basis
+        return max(amount, first_hour), basis + " · 未滿半小時按一小時計費"
+    return amount, note
+
+
+def _quote_actual(text, hours, arrival, manual):
     """Apply any entry concession once, before splitting the charge into periods."""
     text, reason = entry_terms(text or "", arrival)
     if text is None:
@@ -519,18 +529,9 @@ def quote(text, hours, arrival=None, manual=None):
         end = arrival + timedelta(hours=hours)
         if "春節連假期間" in s and arrival.month >= 3 and arrival.year == end.year:
             s = s.split("春節連假期間")[0]
-        # A weekday-only base rate with a single ceiling spanning midnight.
-        evening = re.search(r"(\d+)/H\(平日\)\d+/H\(日\).+22:00~08:00,最高上限(\d+)元", s)
-        if evening:
-            limit = arrival.replace(hour=8, minute=0, second=0, microsecond=0)
-            if arrival.hour >= 22:
-                limit += timedelta(days=1)
-            last = end - timedelta(microseconds=1)
-            if end <= limit and holiday(arrival.date()) is False and holiday(last.date()) is False:
-                return min(math.ceil(hours)*int(evening[1]), int(evening[2])), "平日夜間上限"
-            if 8 <= arrival.hour < 22 and end <= limit.replace(hour=22) and holiday(arrival.date()) is False:
-                return math.ceil(hours)*int(evening[1]), "平日每小時計費"
-            return None, UNCLEAR
+        # Convert postfix day labels into the same notation as other date tariffs.
+        s = re.sub(r"(\d+)/[Hh]\((平日|假日|[一二三四五六日])\)",
+                   lambda m: (m[2] if len(m[2]) > 1 else "週"+m[2]) + "每小時"+m[1]+"元 ", s)
         if "上班日7–18(累進費率)" in s:
             off = holiday(arrival.date())
             if end.date() != arrival.date() or off is None or arrival.hour < 7 or end > arrival.replace(hour=22, minute=0, second=0, microsecond=0):
@@ -556,9 +557,13 @@ def quote(text, hours, arrival=None, manual=None):
             if "進場未滿半小時免費" in (text or "") and hours < .5:
                 return 0, "進場未滿半小時免費"
             return _visitor_windows(museum, arrival, hours)
-        night = re.search(r"(?:夜間優惠:)?20:00[~-]0?8:00\s*(?:最高)?上限\s*(\d+)元", s)
-        if night:
-            return _night_limit(s[:night.start()], arrival, hours, int(night[1]))
+        night = re.search(WINDOW.pattern + r"\s*[,，]?\s*(?:最高)?上限\s*(\d+)元", s)
+        if night and has_rate(s[:night.start()]) and not WINDOW.search(s[:night.start()]):
+            opening = int(night[1])*60 + int(night[2])
+            closing = int(night[3])*60 + int(night[4])
+            if 0 <= closing < opening < 1440:
+                base = s[:night.start()].removesuffix("夜間優惠:")
+                return _night_limit(base, arrival, hours, int(night[5]), opening, closing)
     if manual:
         return _quote_stay(s, hours, arrival, manual)
     if "第一小時免費" in s and "第三小時起" in s:
@@ -566,6 +571,8 @@ def quote(text, hours, arrival=None, manual=None):
         if costs and not CAP.search(s):
             units = max(0, math.ceil(hours*2)-2)
             return min(2, units)*int(costs[1])+max(0, units-2)*int(costs[2]), "首小時免費 · 第二、三小時分段計費"
+    # A parenthetical shared concession following both prices applies on either day.
+    s = re.sub(r"(平日[^();。]*假日[^();。]*)\((30分鐘內離場免費),", r"\2,\1(", s)
     free = FREE_TIME.search(s)
     if not free:
         return _quote_stay(s, hours, arrival)
@@ -623,24 +630,42 @@ def _quote_stay(s, hours, arrival, manual=None):
             return None, "請確認 24 小時費率是定額或上限。"
     daily = manual.get("daily_cap") is not None if manual else bool(DAILY.search(normalized))
     by_date = not manual and (DAY.search(s) or WEEK_RANGE.search(s))
-    if not (daily or by_date) or arrival is None:
+    if arrival is None or (not daily and (WINDOW.search(s) or (not by_date and CAP.search(s)) or "跨日不" in s)):
         return _quote_period(s, hours, arrival, manual)
     end = arrival + timedelta(hours=hours)
     midnight = arrival.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     if end <= midnight:
         return _quote_period(s, hours, arrival, manual)
-    if by_date and not daily:
-        # A midnight inside an unchanged rate must not create an extra billing unit.
-        if WEEK_RANGE.search(s):
-            first = weekly_terms(s, arrival)
-            if first and first == weekly_terms(s, midnight) and end <= midnight + timedelta(days=1):
-                return _quote_period(first, hours, arrival, None)
-        elif holiday(arrival.date()) == holiday(midnight.date()) and end <= midnight + timedelta(days=1):
-            first = day_terms(s, holiday(arrival.date()))
-            if first and not CAP.search(first):
-                return _quote_period(first, hours, arrival, None)
-    # Fixed-duration blocks with a daily cap restart by date. Entry tiers do not.
-    blocks = re.search(r"元/[1-9]\d*小時", normalized)
+    reset = re.search(r"(?:跨日|隔日|翌日|次日)(?:則)?(?:重新|另行|另)(?:計|收)", normalized)
+    if not reset and not WINDOW.search(s) and "當日當次" not in s:
+        total = 0
+        start = arrival
+        while start < end:
+            stop = min(end, midnight)
+            part = weekly_terms(s, start) if WEEK_RANGE.search(s) else s
+            if part is not None and DAY.search(part):
+                part = day_terms(part, holiday(start.date()))
+            if part is None:
+                return None, UNCLEAR
+            caps = CAP.findall(part)
+            if len(set(caps)) > 1:
+                return None, UNCLEAR
+            base = CAP.sub("", part)
+            fee = dict(manual, daily_cap=None) if manual else None
+            # Use cumulative billing units so a unit already started before
+            # midnight cannot be charged again on the next calendar date.
+            elapsed = (stop-arrival).total_seconds()/3600
+            prior = (start-arrival).total_seconds()/3600
+            current, note = _quote_period(base, elapsed, start, fee)
+            previous = _quote_period(base, prior, start, fee)[0] if prior else 0
+            if current is None or previous is None:
+                return None, UNCLEAR
+            cap = manual.get("daily_cap") if manual else int(caps[0]) if caps else None
+            delta = current - previous
+            total += min(delta,cap) if cap is not None else delta
+            start = stop
+            midnight += timedelta(days=1)
+        return total, "跨日連續計費 · 依各日公告費率與上限估算"
     if not manual and daily and not by_date and not WINDOW.search(s) and re.search(r"第一小時|前每半小時", s):
         # Attribute each started billing unit to its start date, preserving tier position.
         caps = CAP.findall(s)
@@ -657,10 +682,8 @@ def _quote_stay(s, hours, arrival, manual=None):
                 return total, "首段只計一次 · 每日分別套用上限"
             previous = cumulative
             midnight += timedelta(days=1)
-    if not manual and not blocks and re.search(r"24小時|當次上限|計次\d|每次\d|元/次", normalized):
-        return None, "每日上限另含計次或分段規定，請確認跨日收費。"
-    if manual and manual.get("per_entry") is not None:
-        return None, "請確認跨日計次規定。"
+    if not manual and "當日當次" in normalized:
+        return None, UNCLEAR
     total = 0
     details = []
     start = arrival
@@ -788,10 +811,6 @@ def _quote_period(s, hours, arrival, manual, *, stay_hours=None):
         if caps:
             cost = min(cost, int(next(iter(caps))))
         return cost, label + " · 首段及續停分段計費"
-    choice = re.search(r"(\d+)元/(半小時|時|小時)或(?:計次)?(\d+)元/次", part)
-    if choice and not caps:
-        units = math.ceil(hours * (2 if choice[2]=="半小時" else 1))
-        return min(units*int(choice[1]), int(choice[3])), "假設可自由選擇計時或計次，取較低費用"
     fare = parse_fare(part)
     if caps:
         fare["daily_cap"] = int(caps.pop())
@@ -806,10 +825,11 @@ def _quote_period(s, hours, arrival, manual, *, stay_hours=None):
             return None, UNCLEAR
     if fare["hourly"] is not None and fare["half_hour"] is not None and fare["hourly"] != 2 * fare["half_hour"]:
         return None, UNCLEAR
-    if stay_hours is not None and fare["per_entry"] is not None:
-        return None, UNCLEAR
     if fare["per_entry"] is not None and (fare["hourly"] is not None or fare["half_hour"] is not None):
         return None, UNCLEAR
+    if re.search(r"(?:未滿|不足)(?:一|1)小時(?:者)?以(?:一|1)小時(?:計|收)", part):
+        hours = max(1, hours)
+        label += " · 首小時最低收費"
     cost = estimate_cost(fare, hours)
     if cost is None:
         return None, UNCLEAR

@@ -106,15 +106,13 @@ def parking_recommendations(results, predictions, priority=()):
     for key, title in (("nearest", "距離最近"), ("most_spaces", "抵達空位最多"), ("cheapest", "費用最低")):
         index = picks[key]
         if index is not None:
-            if key != "most_spaces" and preferred(num(predictions.get(index))):
-                title = f"{title}（預估 ≥ {PREFERRED_SPACES} 格）"
             reasons.setdefault(index, []).append(title)
     return ranks, reasons
 
 
-def ev_choice(results, predictions):
-    """Choose the closest station within the search results with a positive arrival forecast."""
-    eligible = results[predictions.reindex(results.index).map(num).gt(0)]
+def ev_choice(results, available):
+    """Choose the closest station within the search results with available charging points."""
+    eligible = results[available.reindex(results.index).map(num).gt(0)]
     return eligible["距離_m"].idxmin() if not eligible.empty else None
 
 
